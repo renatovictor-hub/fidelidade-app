@@ -8,16 +8,19 @@
     ['/niveles-vip-admin.js?v=20261002-consolidation1','nivelesVipAdminScript'],
     ['/reviews-admin.js?v=20260927-reorg1','reviewsAdminScript'],
     ['/reviews-dashboard-v2.js?v=20260928-4','reviewsDashboardV2Script'],
-    ['/pedidos-admin.js?v=20260913-2','pedidosAdminScript'],
-    ['/dashboard-ux-v2.js?v=20261004-multirest2','dashboardUxV2Script'],
+    ['/pedidos-admin.js?v=20261118-general-extras','pedidosAdminScript'],
+    ['/dashboard-ux-v2.js?v=20261118-sidebar-scroll','dashboardUxV2Script'],
     ['/dashboard-navigation-v3.js?v=20260928-fidunified1','dashboardNavigationV3Script'],
     ['/dashboard-overview-v4.js?v=20260927-crm2','dashboardOverviewV4Script'],
     ['/dashboard-core-modules-v5.js?v=20261004-multirest2','dashboardCoreModulesV5Script'],
     ['/dashboard-growth-modules-v6.js?v=20261001-rewards1','dashboardGrowthModulesV6Script'],
-    ['/dashboard-final-modules-v7.js?v=20261005-multirest3','dashboardFinalModulesV7Script'],
+    ['/menu-legacy-media.js?v=1','menuLegacyMediaScript'],
+    ['/menu-admin.js?v=5','menuAdminScript'],
+    ['/delivery-admin.js?v=1','deliveryAdminScript'],
+    ['/dashboard-final-modules-v7.js?v=20261119-delivery','dashboardFinalModulesV7Script'],
     ['/fidelidad-growth-admin.js?v=20261002-cleanresults1','fidelidadGrowthAdminScript'],
     ['/fidelity-settings-saas.js?v=20261001-viptab1','fidelitySettingsSaasScript'],
-    ['/admin-context-help.js?v=20260930-config2','adminContextHelpScript']
+    ['/admin-context-help.js?v=20261119-delivery','adminContextHelpScript']
   ];
 
   async function appendSequentially(doc,index=0){

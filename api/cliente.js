@@ -5,11 +5,19 @@ import { requireClient, setClientSession } from "../lib/server/client-auth.js";
 import { enviarNotificacao } from "../lib/server/onesignal.js";
 import { getRestaurantConfig } from "../lib/server/restaurant-config.js";
 import { getPublicCompanyConfig } from "../lib/server/tenant-config.js";
+import { tenantDatabase, tenantFromRequest, requireTenant } from "../lib/server/tenant-data.js";
+
+import { initialDeliverySettings, normalizeDeliverySettings, deliveryPrice } from "../lib/server/delivery-settings.js";
+
+import { availableComboGroups, normalizeComboGroups, priceCombo } from "../lib/server/menu-combos.js";
+
+import { checkModifierGroups, listedModifierGroups, normalizeMenuSettings, normalizeModifierRules, generalModifierGroups, MAX_PAID_ADDONS } from "../lib/server/menu-settings.js";
 
 const admin=getFirebaseAdmin();
 
 const RESTAURANT_CONFIG=getRestaurantConfig();
-const RESTAURANT = RESTAURANT_CONFIG.location;
+
+function requestDb(req){return tenantDatabase(admin.database(),tenantFromRequest(req));}
 const ORDER_STATUS = {
     received: { label:"Pedido enviado", push:"Recibimos tu pedido. En breve lo confirmaremos." },
     accepted: { label:"Pedido aceptado", push:"✅ Tu pedido fue aceptado." },
@@ -65,63 +73,206 @@ function cleanOrderMoney(value) {
 }
 
 const ORDER_CATALOG = Object.freeze({
-    "carne":{ name:"Carne", price:45 },
-    "carne-queso":{ name:"Carne con Queso", price:45 },
-    "queso-cremoso":{ name:"Queso Cremoso", price:45 },
-    "marguerita":{ name:"Marguerita", price:45 },
-    "portuguesa":{ name:"Portuguesa", price:45 },
-    "brasilena":{ name:"Brasileña", price:45 },
-    "brasilena-habanero":{ name:"Brasileña Habanero", price:45 },
-    "dulce-leche":{ name:"Dulce de Leche", price:50 },
-    "platano-lechera":{ name:"Plátano con Lechera", price:50 },
-    "chabacano-macha":{ name:"Chabacano con Macha", price:50 },
-    "romeo-julieta":{ name:"Romeo y Julieta", price:50 },
-    "coxinha":{ name:"Coxinha", price:50 },
-    "coca-600":{ name:"Coca-Cola 600 ml", price:35 }
+    "carne":{ name:"Carne", price:45, category:"ESFIHAS SALADAS" },
+    "carne-queso":{ name:"Carne con Queso", price:45, category:"ESFIHAS SALADAS" },
+    "queso-cremoso":{ name:"Queso Cremoso", price:45, category:"ESFIHAS SALADAS" },
+    "marguerita":{ name:"Marguerita", price:45, category:"ESFIHAS SALADAS" },
+    "portuguesa":{ name:"Portuguesa", price:45, category:"ESFIHAS SALADAS" },
+    "brasilena":{ name:"Brasileña", price:45, category:"ESFIHAS SALADAS" },
+    "brasilena-habanero":{ name:"Brasileña Habanero", price:45, category:"ESFIHAS SALADAS" },
+    "dulce-leche":{ name:"Dulce de Leche", price:50, category:"ESFIHAS DULCES" },
+    "platano-lechera":{ name:"Plátano con Lechera", price:50, category:"ESFIHAS DULCES" },
+    "chabacano-macha":{ name:"Chabacano con Macha", price:50, category:"ESFIHAS DULCES" },
+    "romeo-julieta":{ name:"Romeo y Julieta", price:50, category:"ESFIHAS DULCES" },
+    "coxinha":{ name:"Coxinha", price:50, category:"COXINHAS" },
+    "coca-600":{ name:"Coca-Cola 600 ml", price:35, category:"BEBIDAS" }
 });
 
 function normalizeOrderName(value){
     return String(value||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim();
 }
-const ORDER_CATALOG_BY_NAME = Object.fromEntries(Object.entries(ORDER_CATALOG).map(([id,p])=>[normalizeOrderName(p.name),{id,...p}]));
 
-function catalogFallback(){
-    return RESTAURANT_CONFIG.legacyCatalogFallback ? ORDER_CATALOG : {};
+function catalogFallback(tenant="uai-so"){
+    return tenant==="uai-so" && RESTAURANT_CONFIG.legacyCatalogFallback ? ORDER_CATALOG : {};
 }
-function normalizedCatalog(raw,includeInactive=false){
-    const fallback=catalogFallback();
-    const source=raw&&typeof raw==="object"&&Object.keys(raw).length?raw:fallback;
-    const out={};
+function normalizedCatalog(raw,includeInactive=false,tenant="uai-so",settings={groups:[]}){
+    const source=raw&&typeof raw==="object"&&Object.keys(raw).length?raw:catalogFallback(tenant);
+    const catalog={};
     for(const [id,p] of Object.entries(source)){
-        if(!p||(!includeInactive&&p.active===false))continue;
-        const price=Math.max(0,Number(p.price||0));
-        if(!id||!String(p.name||"").trim()||!Number.isFinite(price))continue;
-        out[id]={name:String(p.name).trim().slice(0,120),category:String(p.category||"OTROS").trim().slice(0,80),price,active:p.active!==false,image:String(p.image||"").trim().slice(0,800),description:String(p.description||"").trim().slice(0,240),modifiers:Array.isArray(p.modifiers)?p.modifiers.slice(0,30):[]};
+        const name=cleanOrderText(p?.name,120),price=Number(p?.price??0);
+        if(!name||!Number.isFinite(price)||price<0||!validCatalogId(id))continue;
+        catalog[id]={
+            name,price,category:cleanOrderText(p.category||(tenant==="uai-so"&&ORDER_CATALOG[id]?.category)||"OTROS",80),active:p.active!==false,
+            image:cleanOrderText(p.image,800),description:cleanOrderText(p.description,240),
+            modifiers:Array.isArray(p.modifiers)?p.modifiers.slice(0,30):[]
+        };
+        if(Array.isArray(p.modifierGroupIds)&&p.modifierGroupIds.length)catalog[id].modifierGroupIds=p.modifierGroupIds;
+        if(Array.isArray(p.modifierGroupRules)&&p.modifierGroupRules.length)catalog[id].modifierGroupRules=p.modifierGroupRules;
+        if(p.type==="combo"){
+            catalog[id].type="combo";
+            catalog[id].groups=normalizeComboGroups(p.groups);
+        }
     }
-    return out;
+    if(includeInactive)return catalog;
+    for(const item of Object.values(catalog)){
+        if(!item.modifierGroupRules&&!item.modifierGroupIds)continue;
+        item.modifierGroups=listedModifierGroups(item.modifierGroupRules,settings.groups,item.modifierGroupIds);
+        if(item.modifierGroups.some(group=>group.min>0&&(!group.options.length||(group.repeat===false&&group.options.length<group.min))))item.active=false;
+    }
+    return Object.fromEntries(Object.entries(catalog).flatMap(([id,item])=>{
+        if(!item.active)return [];
+        if(item.type!=="combo")return [[id,item]];
+        const groups=availableComboGroups(item.groups,catalog);
+        return groups?[[id,{...item,groups}]]:[];
+    }));
 }
-function secureOrderItems(items,catalogRaw) {
-    if (!Array.isArray(items)) return { items:[], invalid:true };
-    const catalog=normalizedCatalog(catalogRaw);
-    const byName=Object.fromEntries(Object.entries(catalog).map(([id,p])=>[normalizeOrderName(p.name),{id,...p}]));
+
+function validCatalogId(id){
+    return /^[a-zA-Z0-9_-]{1,80}$/.test(id)&&!Object.hasOwn(Object.prototype,id);
+}
+
+async function saveCatalogItem(req,res){
+    if(!requireAdmin(req,res))return;
+    const {id,item,previous,photo}=req.body;
+    const name=cleanOrderText(item?.name,120),price=Number(item?.price);
+    if(typeof id!=="string"||!validCatalogId(id)||!name||!Number.isFinite(price)||price<0||price>100000){
+        return res.status(400).json({error:"Revisa el nombre y el precio del artículo."});
+    }
+    const tenant=tenantFromRequest(req);
+    let image=cleanOrderText(item.image,800);
+    let photoData;
+    if(photo!==undefined){
+        if(typeof photo!=="string"||photo.length>175000||!/^[A-Za-z0-9+/]+={0,2}$/.test(photo)){
+            return res.status(400).json({error:"La foto supera el tamaño permitido o tiene un formato inválido."});
+        }
+        const bytes=Buffer.from(photo,"base64");
+        if(bytes[0]!==0xff||bytes[1]!==0xd8||bytes[2]!==0xff){
+            return res.status(400).json({error:"No se pudo leer la foto."});
+        }
+        const version=crypto.createHash("sha256").update(bytes).digest("hex").slice(0,16);
+        image="/api/cliente?"+new URLSearchParams({action:"menu_photo",id,company:tenant,v:version});
+        photoData=photo;
+    }
+    if(image&&image!=="-"&&!/^(https?:\/\/|\/(?!\/))/i.test(image)){
+        return res.status(400).json({error:"Usa un enlace válido para la foto."});
+    }
+    const entry={
+        name, price:cleanOrderMoney(price), category:cleanOrderText(item.category,80)||"OTROS",
+        active:item.active!==false, image, description:cleanOrderText(item.description,240),
+        modifiers:[]
+    };
+    if(item.type==="combo"){
+        entry.type="combo";
+        entry.groups=normalizeComboGroups(item.groups);
+        if(!entry.groups)return res.status(400).json({error:"Revisa las cantidades y los productos del combo."});
+    }else{
+        const modifiers=Array.isArray(item.modifiers)?item.modifiers:[];
+        const ids=new Set();
+        for(const modifier of modifiers.slice(0,30)){
+            const mid=String(modifier?.id||""),mname=cleanOrderText(modifier?.name,100),mprice=Number(modifier?.price);
+            if(!validCatalogId(mid)||!mname||ids.has(mid)||!Number.isFinite(mprice)||mprice<0||mprice>100000){
+                return res.status(400).json({error:"Revisa los nombres y precios de los complementos."});
+            }
+            ids.add(mid);
+            entry.modifiers.push({id:mid,name:mname,price:cleanOrderMoney(mprice),active:modifier.active!==false});
+        }
+    }
+    if(item.modifierGroupRules!==undefined){
+        const settings=await loadMenuSettings(requestDb(req));
+        const rules=normalizeModifierRules(item.modifierGroupRules,settings.groups);
+        if(!rules)return res.status(400).json({error:"Revisa los grupos y sus límites para este artículo."});
+        if(rules.length)entry.modifierGroupRules=rules;
+    }else if(item.type!=="combo"&&Array.isArray(item.modifierGroupIds)&&item.modifierGroupIds.length){
+        const settings=await loadMenuSettings(requestDb(req));
+        const ids=[...new Set(item.modifierGroupIds)];
+        if(ids.length>10||ids.some(id=>!settings.groups.some(group=>group.id===id))){
+            return res.status(400).json({error:"Revisa los grupos de complementos de este producto."});
+        }
+        entry.modifierGroupIds=ids;
+    }
+    const ref=requestDb(req).ref("config/menu_catalog");
+    // Prime the transaction with the current state before comparing the edited item.
+    await ref.once("value");
+    let error="";
+    const result=await ref.transaction(current=>{
+        const catalog=normalizedCatalog(current,true,tenant);
+        const existing=Object.hasOwn(catalog,id)?catalog[id]:null;
+        if(JSON.stringify(existing)!==JSON.stringify(previous??null)){
+            error="El artículo cambió. Recarga el menú antes de editarlo.";
+            return;
+        }
+        if(!existing&&Object.keys(catalog).length>=200){
+            error="El catálogo ya tiene 200 artículos.";
+            return;
+        }
+        if(entry.groups?.some(group=>group.options.some(option=>
+            !Object.hasOwn(catalog,option.productId)||catalog[option.productId].type==="combo"||option.productId===id
+        ))){
+            error="El combo debe usar productos del catálogo.";
+            return;
+        }
+        const stored=current?.[id];
+        const savedPhoto=photoData??(stored?.image===entry.image?stored.photoData:undefined);
+        const next=savedPhoto?{...entry,photoData:savedPhoto}:entry;
+        return {...(current&&Object.keys(current).length?current:catalog),[id]:next};
+    });
+    if(!result.committed)return res.status(409).json({error:error||"No se pudo guardar el artículo."});
+    return res.status(200).json({catalog:normalizedCatalog(result.snapshot.val(),true,tenant)});
+}
+
+function priceModifiers(requested, legacyOptions, groups, qty) {
+    const requestedModifiers=Array.isArray(requested)?requested:[];
+    if(requestedModifiers.length>230)return null;
+    const available=new Map([...(legacyOptions||[]),...(groups||[]).flatMap(group=>group.options)]
+        .filter(option=>option?.active!==false).map(option=>[option.id,option]));
+    const generalLimits=new Map((groups||[]).filter(group=>group.freeLimit!==undefined)
+        .flatMap(group=>group.options.map(option=>[option.id,option.price>0?MAX_PAID_ADDONS:group.freeLimit])));
+    const validated=[], modifierDetails=[];
+    const seen=new Set();
+    let modifierTotal=0;
+    for(const modifier of requestedModifiers){
+        const id=String(modifier?.id||"").trim();
+        const allowed=available.get(id);
+        if(!allowed||seen.has(id))return null;
+        seen.add(id);
+        const requestedQty=Number(modifier?.qty);
+        const shared=id.startsWith("group:");
+        const count=shared?requestedQty:Math.max(1,Math.min(qty,Math.floor(requestedQty)||1));
+        if(shared&&(!Number.isSafeInteger(count)||count<1||count>(generalLimits.get(id)??20*qty)))return null;
+        validated.push({id,qty:count});
+        modifierTotal+=Math.max(0,Number(allowed.price||0))*count;
+        modifierDetails.push(allowed.name+" ×"+count);
+    }
+    return checkModifierGroups(groups,validated,qty)?{modifierTotal,modifierDetails,validated}:null;
+}
+
+function secureOrderItems(items,catalog) {
+    if (!Array.isArray(items) || items.length > 50) return { items:[], invalid:true };
+    const byName=new Map(Object.entries(catalog).map(([id,p])=>[normalizeOrderName(p.name),{id,...p}]));
     const priced=[];
     let invalid=false;
-    for (const raw of items.slice(0,50)) {
+    for (const raw of items) {
         const requestedId=cleanOrderText(raw?.productId,80);
-        const byId=requestedId ? catalog[requestedId] : null;
-        const byNameMatch=byName[normalizeOrderName(raw?.name)];
+        const byId=Object.hasOwn(catalog,requestedId) ? catalog[requestedId] : null;
+        const byNameMatch=!requestedId ? byName.get(normalizeOrderName(raw?.name)) : null;
         const product=byId ? {id:requestedId,...byId} : byNameMatch;
         if(!product){invalid=true;continue}
         const qty=Math.max(1,Math.min(99,Math.floor(Number(raw?.qty)||1)));
-        let modifierTotal=0,modifierDetails=[];
-        const requestedModifiers=Array.isArray(raw?.modifiers)?raw.modifiers.slice(0,20):[];
-        for(const m of requestedModifiers){
-            const mid=String(m?.id||"").trim();
-            const allowed=(product.modifiers||[]).find(x=>String(x?.id||"")===mid&&x?.active!==false);
-            if(!allowed){invalid=true;continue}
-            const mq=Math.max(1,Math.min(qty,Math.floor(Number(m?.qty)||1)));
-            modifierTotal+=Math.max(0,Number(allowed.price||0))*mq;
-            modifierDetails.push(String(allowed.name||mid)+" x"+mq);
+        const modifiers=priceModifiers(raw?.modifiers,product.modifiers,product.modifierGroups,qty);
+        if(!modifiers){invalid=true;continue}
+        const { modifierTotal, modifierDetails, validated }=modifiers;
+        const note=cleanOrderText(raw?.note,200);
+        if(product.type==="combo"){
+            const combo=priceCombo(product.groups,raw?.comboSelections??[],qty);
+            if(!combo){invalid=true;continue}
+            priced.push({
+                productId:product.id,name:product.name,qty,
+                unitPrice:product.price+(combo.surcharge+modifierTotal)/qty,baseUnitPrice:product.price,
+                components:combo.components,modifiers:validated,
+                details:[...combo.components.map(component=>`${component.qty}× ${component.name}`),
+                    ...modifierDetails,note].filter(Boolean).join(", ")
+            });
+            continue;
         }
         priced.push({
             productId:product.id,
@@ -129,8 +280,8 @@ function secureOrderItems(items,catalogRaw) {
             qty,
             unitPrice:product.price+(modifierTotal/qty),
             baseUnitPrice:product.price,
-            modifiers:requestedModifiers.map(m=>({id:String(m?.id||""),qty:Math.max(1,Math.floor(Number(m?.qty)||1))})),
-            details:modifierDetails.length?modifierDetails.join(", "):cleanOrderText(raw?.details,300)
+            modifiers:validated,
+            details:modifierDetails.length?[...modifierDetails,note&&"Nota: "+note].filter(Boolean).join(", "):cleanOrderText(raw?.details,300)
         });
     }
     return { items:priced, invalid };
@@ -157,6 +308,8 @@ function publicOrder(id, order) {
         references: order.references || "",
         payment: order.payment || "",
         items: Array.isArray(order.items) ? order.items : [],
+        generalModifiers: order.generalModifiers || null,
+        route: order.route || null,
         history: order.history || {},
         name: order.name || "",
         phone: order.phone || ""
@@ -225,41 +378,178 @@ async function confirmVipRequestForOrder(db, requestId, orderId) {
     return { ok:true, used, remaining:Math.max(0, limit-used) };
 }
 
-async function secureDeliveryQuote(body){
-    const raw=body?.deliveryDestination||{};
-    const safeDestination={placeId:String(raw.placeId||"").trim(),address:String(raw.address||"").trim()};
-    const destination=destinationWaypoint(safeDestination);
-    if(!destination)throw Object.assign(new Error("Dirección de entrega inválida."),{status:400});
-    const apiKey=String(process.env.GOOGLE_ROUTES_API_KEY||"").trim();
-    if(!apiKey)throw Object.assign(new Error("No podemos validar la tarifa de envío en este momento."),{status:503});
-    const response=await fetch("https://routes.googleapis.com/directions/v2:computeRoutes",{
-        method:"POST",
-        headers:{"Content-Type":"application/json","X-Goog-Api-Key":apiKey,"X-Goog-FieldMask":"routes.distanceMeters,routes.duration"},
-        body:JSON.stringify({origin:{location:{latLng:RESTAURANT}},destination,travelMode:"DRIVE",routingPreference:"TRAFFIC_UNAWARE",languageCode:"es-MX",units:"METRIC"})
-    });
-    const data=await response.json();
-    if(!response.ok)throw Object.assign(new Error("No pudimos validar la ruta de entrega."),{status:502});
-    const route=data?.routes?.[0],distanceMeters=Number(route?.distanceMeters);
-    if(!Number.isFinite(distanceMeters)||distanceMeters<=0)throw Object.assign(new Error("No encontramos una ruta válida para esta dirección."),{status:422});
-    const distanceKm=Math.round(distanceMeters/100)/10,tariff=calculateDeliveryFee(distanceMeters/1000);
-    const address=String(body?.deliveryDestination?.address||"").trim();
-    const bonfil=/(^|\b)(alfredo v\.? bonfil|bonfil)(\b|$)/i.test(address)?20:0;
-    const plaza=body?.insidePlaza===true?20:0;
-    const outsideHours=isOutsideServiceHours(body?.deliveryAt)?20:0;
-    const rain=String(process.env.DELIVERY_RAIN_ACTIVE||"").toLowerCase()==="true"?10:0;
-    const fee=tariff.distanceFee+bonfil+plaza+outsideHours+rain;
-    const durationSeconds=Math.max(0,Number.parseInt(String(route.duration||"0s"),10)||0);
-    return {
-        distanceKm,
-        durationMinutes:Math.max(1,Math.ceil(durationSeconds/60)),
-        fee,
-        breakdown:{distance:tariff.distanceFee,base:tariff.baseFee,extraKm:tariff.extraKm,bonfil,plaza,outsideHours,rain}
-    };
+async function deliveryCompany(req) {
+    const id = tenantFromRequest(req);
+    return id === "uai-so" ? { id, timezone: RESTAURANT_CONFIG.timezone, currency: RESTAURANT_CONFIG.currency, modules: RESTAURANT_CONFIG.modules }
+        : getPublicCompanyConfig(admin, { query: { company: id } }, RESTAURANT_CONFIG);
 }
 
-async function loadMenuCatalog(db){
-    const snap=await db.ref("config/menu_catalog").once("value");
-    return normalizedCatalog(snap.val()||catalogFallback());
+async function loadDeliverySettings(db, company) {
+    const snapshot = (await db.ref("config/delivery_settings").once("value")).val();
+    const defaults = initialDeliverySettings(company.id === "uai-so", RESTAURANT_CONFIG);
+    return { settings: normalizeDeliverySettings(snapshot?.settings) || defaults, revision: snapshot?.revision || "" };
+}
+
+async function handleDeliverySettings(req, res, company) {
+    if (!requireAdmin(req, res)) return;
+    const db = requestDb(req);
+    if (req.method === "GET") return res.status(200).json({...(await loadDeliverySettings(db, company)), currency:company.currency});
+    const settings = normalizeDeliverySettings(req.body?.settings);
+    if (!settings) return res.status(400).json({ error: "Revisa las coordenadas, los montos y el orden de las distancias." });
+    const ref = db.ref("config/delivery_settings");
+    const next = { settings, revision: crypto.randomUUID() };
+    let listener;
+    try {
+        await new Promise((resolve, reject) => {
+            listener = () => resolve();
+            ref.on("value", listener, reject);
+        });
+        const saved = await ref.transaction(current => {
+            if ((current?.revision || "") === req.body?.revision) return next;
+        }, undefined, false);
+        if (!saved.committed) return res.status(409).json({error:"La configuración cambió. Recarga antes de guardar."});
+        return res.status(200).json(next);
+    } finally {
+        if (listener) ref.off("value", listener);
+    }
+}
+
+async function addressFromDeliveryLocation({latitude, longitude}, apiKey) {
+    const key = String(process.env.GOOGLE_GEOCODING_API_KEY || apiKey).trim();
+    const params = new URLSearchParams({latlng:`${latitude},${longitude}`,language:"es",key});
+    try {
+        const response = await fetch("https://maps.googleapis.com/maps/api/geocode/json?" + params, {
+            signal: AbortSignal.timeout(4500)
+        });
+        if (!response.ok) {
+            console.warn("Delivery geocoding HTTP status:", response.status);
+            return "";
+        }
+        const data = await response.json();
+        if (data.status !== "OK" || !Array.isArray(data.results)) {
+            const status = ["ZERO_RESULTS", "OVER_QUERY_LIMIT", "OVER_DAILY_LIMIT", "REQUEST_DENIED", "INVALID_REQUEST", "UNKNOWN_ERROR"]
+                .find(value => value === data.status) || "UNEXPECTED_RESPONSE";
+            const detail = String(data.error_message || "");
+            const reason = /not (?:been )?activated|not (?:been )?enabled|has not been used/i.test(detail) ? "API_DISABLED"
+                : /not authori[sz]ed|restriction|referer|referrer/i.test(detail) ? "KEY_RESTRICTED"
+                : /billing/i.test(detail) ? "BILLING"
+                : /api key is invalid/i.test(detail) ? "INVALID_KEY" : "";
+            console.warn("Delivery geocoding status:", status, reason);
+            return "";
+        }
+        const result = data.results.find(row => row.types?.some(type =>
+            ["street_address", "premise", "subpremise", "establishment", "route"].includes(type)));
+        if (!result?.formatted_address) {
+            console.info("Delivery geocoding returned no street address");
+            return "";
+        }
+        const address = cleanOrderText(result.formatted_address, 180);
+        const compare = value => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+        const district = result.address_components?.find(component =>
+            component.types?.some(type=>["neighborhood","sublocality_level_1"].includes(type)) &&
+            typeof component.long_name === "string" && !compare(address).includes(compare(component.long_name)));
+        return cleanOrderText(district ? `${address}, ${district.long_name}` : address, 220);
+    } catch (error) {
+        console.warn("Delivery geocoding failed:", error?.name === "TimeoutError" ? "TIMEOUT" : "REQUEST_FAILED");
+        return "";
+    }
+}
+
+async function secureDeliveryQuote(body, db, company){
+    const { settings } = await loadDeliverySettings(db, company);
+    if (!normalizeDeliverySettings(settings)) {
+        throw Object.assign(new Error("Este restaurante todavía no configuró sus tarifas de envío."), { status: 503 });
+    }
+    const raw = body.deliveryDestination || {};
+    const destination = destinationWaypoint(raw, settings.addressSuffix);
+    if (!destination) throw Object.assign(new Error("Indica una ubicación o dirección válida."), { status: 400 });
+    const apiKey = String(process.env.GOOGLE_ROUTES_API_KEY || "").trim();
+    if (!apiKey) throw Object.assign(new Error("El cálculo automático de envío no está disponible en este momento."), { status: 503 });
+    const hasZoneSurcharges = settings.zones.some(zone => zone.fee > 0);
+    let address = cleanOrderText(raw.address, 220);
+    if (address.length < 8 && destination.location) {
+        address = await addressFromDeliveryLocation(destination.location.latLng, apiKey);
+        if (address.length < 8 && hasZoneSurcharges) {
+            throw Object.assign(new Error("Guardamos tu ubicación. Escribe la calle, el número y la colonia para calcular el envío desde ese punto."), { status: 422 });
+        }
+    }
+    if (address.length < 8 && hasZoneSurcharges) {
+        throw Object.assign(new Error("Agrega la dirección completa, incluida la colonia, para calcular el recargo de zona."), { status: 400 });
+    }
+    const response = await fetch("https://routes.googleapis.com/directions/v2:computeRoutes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Goog-Api-Key": apiKey, "X-Goog-FieldMask": "routes.distanceMeters,routes.duration" },
+        body: JSON.stringify({ origin: { location: { latLng: settings.origin } }, destination, travelMode: "DRIVE",
+            routingPreference: "TRAFFIC_UNAWARE", languageCode: "es-MX", units: "METRIC" })
+    });
+    const data = await response.json();
+    if (!response.ok) throw Object.assign(new Error("No pudimos calcular la ruta. Revisa la dirección."), { status: 502 });
+    const route = data?.routes?.[0], distanceMeters = Number(route?.distanceMeters);
+    if (!Number.isInteger(distanceMeters) || distanceMeters < 0) {
+        throw Object.assign(new Error("No encontramos una ruta para esta dirección."), { status: 422 });
+    }
+    const price = deliveryPrice(settings, distanceMeters, {
+        address, insidePlaza: body.insidePlaza === true,
+        residential: body.residential === true, deliveryAt: body.deliveryAt, timezone: company.timezone
+    });
+    if (!price) throw Object.assign(new Error("La dirección está fuera de la zona de entrega."), { status: 422 });
+    const durationSeconds = Math.max(0, Number.parseInt(String(route.duration || "0s"),10) || 0);
+    return { distanceKm: distanceMeters / 1000, durationMinutes: Math.max(1,Math.ceil(durationSeconds/60)), address, ...price };
+}
+
+async function loadMenuSettings(db){
+    const snap=await db.ref("config/menu_workspace").once("value");
+    return normalizeMenuSettings(snap.val())||{categories:[],groups:[],generalRules:[]};
+}
+
+async function loadMenuCatalog(db,tenant="uai-so",includeInactive=false){
+    const [catalogSnap,settings]=await Promise.all([
+        db.ref("config/menu_catalog").once("value"),
+        loadMenuSettings(db)
+    ]);
+    return {catalog:normalizedCatalog(catalogSnap.val(),includeInactive,tenant,settings),settings};
+}
+
+async function saveMenuSettings(req,res){
+    if(!requireAdmin(req,res))return;
+    const settings=normalizeMenuSettings(req.body.settings);
+    if(!settings)return res.status(400).json({error:"Revisa los nombres, opciones y límites del menú."});
+    const db=requestDb(req);
+    const ref=db.ref("config/menu_workspace");
+    const previous=normalizeMenuSettings(req.body.previous);
+    if(!previous)return res.status(400).json({error:"Recarga el menú antes de guardar."});
+    let listener;
+    let updated;
+    try {
+        // Keep the workspace in the local Firebase cache until the transaction finishes.
+        await new Promise((resolve,reject)=>{
+            listener=()=>resolve();
+            ref.on("value",listener,reject);
+        });
+        const previousJson=JSON.stringify(previous);
+        updated=await ref.transaction(current=>{
+            if(JSON.stringify(normalizeMenuSettings(current))!==previousJson)return;
+            return settings;
+        },undefined,false);
+    } finally {
+        if(listener)ref.off("value",listener);
+    }
+    if(!updated.committed)return res.status(409).json({error:"El menú cambió. Recarga la pantalla antes de guardar."});
+    return res.status(200).json({settings});
+}
+
+async function getMenuPhoto(req,res){
+    const id=String(req.query.id||"");
+    const version=String(req.query.v||"");
+    if(!validCatalogId(id)||!/^[0-9a-f]{16}$/.test(version))return res.status(404).end();
+    const snap=await requestDb(req).ref(`config/menu_catalog/${id}/photoData`).once("value");
+    const encoded=snap.val();
+    if(typeof encoded!=="string")return res.status(404).end();
+    const bytes=Buffer.from(encoded,"base64");
+    if(crypto.createHash("sha256").update(bytes).digest("hex").slice(0,16)!==version)return res.status(404).end();
+    res.setHeader("Content-Type","image/jpeg");
+    res.setHeader("Cache-Control","public, max-age=31536000, immutable");
+    return res.status(200).end(bytes);
 }
 function promoEligibleForUser(p,user,rewards,uid){
     const segmento=String(p?.segmento||"todos"),value=String(p?.valor_segmento??"").trim();
@@ -370,16 +660,21 @@ async function awardLoyaltyForDeliveredOrder(db,id,order){
     return {awarded:true,points,referral};
 }
 
-async function handleOrderCreate(req, res) {
+async function handleOrderCreate(req, res, company) {
     const body = req.body || {};
     const uid = cleanOrderText(body.uid, 80);
     if (uid && !/^user_\d+$/.test(uid)) return res.status(400).json({ error:"Cliente inválido" });
-    const db = admin.database();
-    const catalog=await loadMenuCatalog(db);
+    const db = requestDb(req);
+    const {catalog,settings}=await loadMenuCatalog(db,tenantFromRequest(req));
     const secure = secureOrderItems(body.items,catalog);
     const items = secure.items;
     if (secure.invalid) return res.status(400).json({ error:"El pedido contiene un producto no válido o con precio desactualizado." });
     if (!items.length) return res.status(400).json({ error:"El pedido no tiene productos" });
+    const looseItems=items.filter(item=>catalog[item.productId]?.type!=="combo")
+        .map(item=>({category:catalog[item.productId].category,qty:item.qty}));
+    const generalGroups=generalModifierGroups(settings,looseItems);
+    const general=priceModifiers(body.generalModifiers,[],generalGroups,1);
+    if(!general)return res.status(400).json({error:"Revisa los complementos generales para tus productos sueltos."});
     const orderRef = db.ref("pedidos").push();
     const now = new Date().toISOString();
     const code = `US-${now.slice(2,10).replace(/-/g,"")}-${orderRef.key.slice(-4).toUpperCase()}`;
@@ -389,16 +684,20 @@ async function handleOrderCreate(req, res) {
         if (snap.exists()) profile = snap.val() || {};
     }
     const status = "received";
-    const requestedVipId = cleanOrderText(body.benefit_request_id, 120);
-    const vipRequest = requestedVipId ? await claimVipRequestForOrder(db, requestedVipId, uid, orderRef.key) : null;
-    if (requestedVipId && !vipRequest) return res.status(409).json({ error:"El beneficio VIP ya no está disponible para este pedido. Vuelve a solicitarlo." });
-    const subtotal = Math.round(items.reduce((sum,item)=>sum+(item.unitPrice*item.qty),0)*100)/100;
+    const subtotal = Math.round(items.reduce((sum,item)=>sum+(item.unitPrice*item.qty),general.modifierTotal)*100)/100;
     const fulfillment = body.fulfillment === "pickup" ? "pickup" : "delivery";
     let secureRoute=null, originalDeliveryFee=0;
     if(fulfillment==="delivery"){
-        try{secureRoute=await secureDeliveryQuote(body);originalDeliveryFee=secureRoute.fee}
+        try{secureRoute=await secureDeliveryQuote({...body,deliveryAt:body.scheduledAt},db,company);originalDeliveryFee=secureRoute.fee}
         catch(error){return res.status(error.status||500).json({error:error.message||"No pudimos validar el envío."})}
+        if (Number(body.deliveryFee) !== originalDeliveryFee) {
+            return res.status(409).json({ error:"La tarifa de envío cambió. Revisa el nuevo total antes de confirmar.",
+                code:"DELIVERY_FEE_CHANGED", quote:secureRoute });
+        }
     }
+    const requestedVipId = cleanOrderText(body.benefit_request_id, 120);
+    const vipRequest = requestedVipId ? await claimVipRequestForOrder(db, requestedVipId, uid, orderRef.key) : null;
+    if (requestedVipId && !vipRequest) return res.status(409).json({ error:"El beneficio VIP ya no está disponible para este pedido. Vuelve a solicitarlo." });
     const vipPricing = vipRequest ? applyVipBenefitToOrder(vipRequest, subtotal, originalDeliveryFee) : { discount:0, deliveryFee:originalDeliveryFee, total:Math.max(0,Math.round((subtotal+originalDeliveryFee)*100)/100) };
     const order = {
         code,
@@ -421,7 +720,7 @@ async function handleOrderCreate(req, res) {
             value: Number(vipRequest.benefit_value || 0),
             code: vipRequest.code || ""
         } : null,
-        address: cleanOrderText(body.address, 260),
+        address: secureRoute?.address || cleanOrderText(body.address, 260),
         references: cleanOrderText(body.references, 180),
         payment: cleanOrderText(body.payment, 80),
         route: secureRoute ? {
@@ -430,6 +729,9 @@ async function handleOrderCreate(req, res) {
             breakdown: secureRoute.breakdown
         } : null,
         items,
+        generalModifiers: general.modifierDetails.length ? {
+            selections:general.validated, details:general.modifierDetails.join(", "), total:cleanOrderMoney(general.modifierTotal)
+        } : null,
         history: { received: { at: now, label: ORDER_STATUS.received.label } }
     };
 
@@ -441,7 +743,7 @@ async function handleOrderCreate(req, res) {
 async function handleCustomersGet(req, res) {
     if (!requireAdmin(req, res)) return;
 
-    const db = admin.database();
+    const db = requestDb(req);
     const [usersSnap, txSnap] = await Promise.all([
         db.ref("users").once("value"),
         db.ref("transacoes").once("value")
@@ -542,7 +844,7 @@ async function handleCustomersGet(req, res) {
 }
 
 async function handleOrdersGet(req, res) {
-    const db = admin.database();
+    const db = requestDb(req);
     if (String(req.query.admin || "") === "1") {
         if (!requireAdmin(req, res)) return;
         const snap = await db.ref("pedidos").orderByChild("createdAt").limitToLast(100).once("value");
@@ -566,7 +868,7 @@ async function handleOrderStatus(req, res) {
     const status = cleanOrderText(req.body?.status, 40);
     if (!id || !ORDER_STATUS[status]) return res.status(400).json({ error:"Pedido o estado inválido" });
 
-    const db = admin.database();
+    const db = requestDb(req);
     const ref = db.ref(`pedidos/${id}`);
     const snap = await ref.once("value");
     if (!snap.exists()) return res.status(404).json({ error:"Pedido no encontrado" });
@@ -596,37 +898,17 @@ async function handleOrderStatus(req, res) {
     return res.status(200).json({ success:true, order:publicOrder(id, order), loyalty });
 }
 
-export function calculateDeliveryFee(distanceKm) {
-    const km = Math.max(0, Number(distanceKm) || 0);
-    if (km <= 2.5) return { baseFee: 40, extraKm: 0, distanceFee: 40 };
-    if (km <= 4) return { baseFee: 50, extraKm: 0, distanceFee: 50 };
-    if (km <= 5.5) return { baseFee: 60, extraKm: 0, distanceFee: 60 };
-    if (km <= 7) return { baseFee: 70, extraKm: 0, distanceFee: 70 };
-    if (km <= 10) return { baseFee: 80, extraKm: 0, distanceFee: 80 };
-    const extraKm = Math.ceil(km - 10);
-    return { baseFee: 80, extraKm, distanceFee: 80 + extraKm * 10 };
-}
-
-function isOutsideServiceHours(deliveryAt) {
-    if (typeof deliveryAt === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(deliveryAt)) {
-        const hour = Number(deliveryAt.slice(11, 13));
-        return hour < 8 || hour >= 23;
-    }
-    const hour = Number(new Intl.DateTimeFormat("en-US", { timeZone: RESTAURANT_CONFIG.timezone, hour: "2-digit", hour12: false }).format(new Date()));
-    return hour < 8 || hour >= 23;
-}
-
-function destinationWaypoint(destination) {
+function destinationWaypoint(destination, addressSuffix) {
     const placeId = String(destination?.placeId || "").trim();
     if (/^[A-Za-z0-9_-]{10,200}$/.test(placeId)) return { placeId };
-    const latitude = Number(destination?.latitude);
-    const longitude = Number(destination?.longitude);
+    const latitude = destination?.latitude;
+    const longitude = destination?.longitude;
     if (Number.isFinite(latitude) && latitude >= -90 && latitude <= 90 && Number.isFinite(longitude) && longitude >= -180 && longitude <= 180) {
         return { location: { latLng: { latitude, longitude } } };
     }
     const address = String(destination?.address || "").trim().slice(0, 240);
     if (address.length < 8) return null;
-    const suffix=String(RESTAURANT_CONFIG.addressSuffix||"").trim();
+    const suffix=String(addressSuffix||"").trim();
     if(!suffix)return {address};
     const norm=v=>String(v||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
     const city=norm(suffix.split(",")[0]);
@@ -634,7 +916,7 @@ function destinationWaypoint(destination) {
     return { address: city&&full.includes(city) ? address : `${address}, ${suffix}` };
 }
 
-async function handlePlaceAutocomplete(req, res) {
+async function handlePlaceAutocomplete(req, res, company) {
     const input = String(req.body?.input || "").trim().slice(0, 120);
     if (input.length < 3) return res.status(200).json({ suggestions: [] });
     const apiKey = String(process.env.GOOGLE_ROUTES_API_KEY || "").trim();
@@ -642,6 +924,8 @@ async function handlePlaceAutocomplete(req, res) {
     const sessionToken = String(req.body?.sessionToken || "").trim().slice(0, 80);
 
     try {
+        const {settings} = await loadDeliverySettings(requestDb(req), company);
+        const hasOrigin = Number.isFinite(settings.origin.latitude) && Number.isFinite(settings.origin.longitude);
         const response = await fetch("https://places.googleapis.com/v1/places:autocomplete", {
             method: "POST",
             headers: {
@@ -655,7 +939,7 @@ async function handlePlaceAutocomplete(req, res) {
                 includedRegionCodes: ["mx"],
                 languageCode: "es",
                 regionCode: "mx",
-                locationBias: { circle: { center: RESTAURANT, radius: 50000 } }
+                ...(hasOrigin ? { locationBias: { circle: { center: settings.origin, radius: 50000 } } } : {})
             })
         });
         const data = await response.json();
@@ -676,40 +960,13 @@ async function handlePlaceAutocomplete(req, res) {
     }
 }
 
-async function handleDeliveryQuote(req, res) {
-    const apiKey = String(process.env.GOOGLE_ROUTES_API_KEY || "").trim();
-    if (!apiKey) return res.status(503).json({ error: "El cálculo automático todavía no está habilitado.", code: "GOOGLE_MAPS_NOT_CONFIGURED" });
-    const destination = destinationWaypoint(req.body?.destination);
-    if (!destination) return res.status(400).json({ error: "Indica una ubicación o dirección válida." });
-
+async function handleDeliveryQuote(req, res, company) {
     try {
-        const response = await fetch("https://routes.googleapis.com/directions/v2:computeRoutes", {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "X-Goog-Api-Key": apiKey, "X-Goog-FieldMask": "routes.distanceMeters,routes.duration" },
-            body: JSON.stringify({ origin: { location: { latLng: RESTAURANT } }, destination, travelMode: "DRIVE", routingPreference: "TRAFFIC_UNAWARE", languageCode: "es-MX", units: "METRIC" })
-        });
-        const data = await response.json();
-        if (!response.ok) {
-            console.error("Google Routes error:", response.status, data?.error?.status || "unknown", data?.error?.message || "");
-            return res.status(502).json({ error: "No pudimos calcular la ruta. Revisa la dirección e inténtalo de nuevo." });
-        }
-        const route = data?.routes?.[0];
-        const distanceMeters = Number(route?.distanceMeters);
-        if (!Number.isFinite(distanceMeters) || distanceMeters <= 0) return res.status(422).json({ error: "No encontramos una ruta para esta dirección." });
-
-        const distanceKm = Math.round(distanceMeters / 100) / 10;
-        const tariff = calculateDeliveryFee(distanceMeters / 1000);
-        const address = String(req.body?.destination?.address || "").trim();
-        const bonfilSurcharge = /(^|\b)(alfredo v\.? bonfil|bonfil)(\b|$)/i.test(address) ? 20 : 0;
-        const plazaSurcharge = req.body?.insidePlaza === true ? 20 : 0;
-        const outsideHoursSurcharge = isOutsideServiceHours(req.body?.deliveryAt) ? 20 : 0;
-        const rainSurcharge = String(process.env.DELIVERY_RAIN_ACTIVE || "").toLowerCase() === "true" ? 10 : 0;
-        const fee = tariff.distanceFee + bonfilSurcharge + plazaSurcharge + outsideHoursSurcharge + rainSurcharge;
-        const durationSeconds = Math.max(0, Number.parseInt(String(route.duration || "0s"), 10) || 0);
-        return res.status(200).json({ distanceKm, durationMinutes: Math.max(1, Math.ceil(durationSeconds / 60)), fee, breakdown: { distance: tariff.distanceFee, base: tariff.baseFee, extraKm: tariff.extraKm, bonfil: bonfilSurcharge, plaza: plazaSurcharge, outsideHours: outsideHoursSurcharge, rain: rainSurcharge } });
+        const quote = await secureDeliveryQuote({ ...req.body, deliveryDestination: req.body.destination }, requestDb(req), company);
+        return res.status(200).json(quote);
     } catch (error) {
-        console.error("Delivery quote error:", error?.message || error);
-        return res.status(500).json({ error: "No pudimos calcular el envío en este momento." });
+        if (!error.status) console.error("Delivery quote error:", error?.message || error);
+        return res.status(error.status || 500).json({ error: error.status ? error.message : "No pudimos calcular el envío en este momento." });
     }
 }
 
@@ -722,6 +979,9 @@ export default async function handler(req, res) {
         return res.status(405).json({ error: "Method not allowed" });
     }
 
+    const activeTenant=await requireTenant(admin,req,res);
+    if(!activeTenant)return;
+
     if (req.method === "POST" && req.body?.action === "auth_register") {
         try {
             const nome=cleanOrderText(req.body?.nome,100);
@@ -729,7 +989,7 @@ export default async function handler(req, res) {
             const nascimento=String(req.body?.nascimento||"").trim();
             const referidoPor=cleanOrderText(req.body?.referido_por,80);
             if(nome.length<2||telefone.length!==10||!/^\d{4}-\d{2}-\d{2}$/.test(nascimento))return res.status(400).json({error:"Datos de registro inválidos"});
-            const db=admin.database();
+            const db=requestDb(req);
             const rate=await authRateLimit(db,req,telefone);
             if(!rate.allowed)return res.status(429).json({error:"Demasiados intentos. Intenta nuevamente en unos minutos."});
             const existingSnap=await db.ref("users").orderByChild("telefone").equalTo(telefone).once("value");
@@ -752,7 +1012,7 @@ export default async function handler(req, res) {
                     updated_at:new Date().toISOString()
                 });
             }
-            setClientSession(res,uid);
+            setClientSession(res,uid,tenantFromRequest(req));
             await clearAuthRate(rate.ref);
             return res.status(200).json({success:true,uid,nome:user?.nome||user?.nombre||nome,telefone,nascimento,recovered});
         } catch(error) {
@@ -766,7 +1026,7 @@ export default async function handler(req, res) {
             const telefone=String(req.body?.telefone||"").replace(/\D/g,"");
             const nascimento=String(req.body?.nascimento||"").trim();
             if(!/^user_\d+$/.test(uid)||telefone.length!==10)return res.status(400).json({error:"Datos de sesión inválidos"});
-            const db=admin.database();
+            const db=requestDb(req);
             const rate=await authRateLimit(db,req,telefone);
             if(!rate.allowed)return res.status(429).json({error:"Demasiados intentos. Intenta nuevamente en unos minutos."});
             const snap=await db.ref(`users/${uid}`).once("value");
@@ -775,27 +1035,24 @@ export default async function handler(req, res) {
             if(String(user.telefone||"").replace(/\D/g,"")!==telefone)return res.status(403).json({error:"No pudimos validar esta sesión"});
             const savedBirth=String(user.nascimento||user.cumpleanos||"").trim();
             if(savedBirth&&(!nascimento||savedBirth!==nascimento))return res.status(403).json({error:"No pudimos validar esta sesión"});
-            setClientSession(res,uid);
+            setClientSession(res,uid,tenantFromRequest(req));
             await clearAuthRate(rate.ref);
             return res.status(200).json({success:true,uid,nome:user.nome||user.nombre||"",telefone:user.telefone||"",nascimento:savedBirth});
         }catch(error){return res.status(500).json({error:"No se pudo restaurar la sesión",details:error.message})}
     }
 
-    if (req.method === "POST" && req.body?.action === "delivery_quote") {
-        if(!RESTAURANT_CONFIG.modules.delivery)return res.status(403).json({error:"El módulo Delivery no está habilitado para este restaurante."});
-        return handleDeliveryQuote(req, res);
-    }
-
-    if (req.method === "POST" && req.body?.action === "place_autocomplete") {
-        if(!RESTAURANT_CONFIG.modules.delivery)return res.status(403).json({error:"El módulo Delivery no está habilitado para este restaurante."});
-        return handlePlaceAutocomplete(req, res);
-    }
-
-    if (req.method === "POST" && req.body?.action === "order_create") {
-        if(!RESTAURANT_CONFIG.modules.delivery)return res.status(403).json({error:"El módulo Delivery no está habilitado para este restaurante."});
-        const uid=cleanOrderText(req.body?.uid,80);
-        if(!requireClient(req,res,uid))return;
-        return handleOrderCreate(req, res);
+    const deliveryAction = req.method === "GET" ? req.query?.action : req.method === "POST" ? req.body?.action : "";
+    if (["delivery_settings", "delivery_quote", "place_autocomplete", "order_create"].includes(deliveryAction)) {
+        const company = await deliveryCompany(req);
+        if (!company?.modules?.delivery) return res.status(403).json({error:"El módulo Delivery no está habilitado para este restaurante."});
+        if (deliveryAction === "delivery_settings") return handleDeliverySettings(req, res, company);
+        if (req.method === "POST") {
+            if (deliveryAction === "delivery_quote") return handleDeliveryQuote(req, res, company);
+            if (deliveryAction === "place_autocomplete") return handlePlaceAutocomplete(req, res, company);
+            const uid = cleanOrderText(req.body?.uid, 80);
+            if (!requireClient(req, res, uid)) return;
+            return handleOrderCreate(req, res, company);
+        }
     }
 
     if (req.method === "PATCH" && req.body?.action === "order_status") {
@@ -806,7 +1063,7 @@ export default async function handler(req, res) {
         const uid=cleanOrderText(req.query.uid,80);
         if(!/^user_\d+$/.test(uid))return res.status(400).json({error:"Cliente inválido"});
         if(!requireClient(req,res,uid))return;
-        const db=admin.database();
+        const db=requestDb(req);
         const [userSnap,vipSnap,bonusSnap,birthdaySnap,reviewsSnap,promosSnap,rewardsSnap,contactSnap]=await Promise.all([
             db.ref("users/"+uid).once("value"),
             db.ref("config/niveles_vip").once("value"),
@@ -824,9 +1081,10 @@ export default async function handler(req, res) {
             .filter(p=>promoEligibleForUser(p,user,rewards,uid))
             .sort((a,b)=>Number(b.exp||0)-Number(a.exp||0));
         const contact=contactSnap.val()||{};
+        const tenantCfg=await getPublicCompanyConfig(admin,req,RESTAURANT_CONFIG);
         return res.status(200).json({
-            restaurant:{
-                id:RESTAURANT_CONFIG.id,
+            restaurant:tenantCfg||{
+                restaurant_id:"uai-so",
                 name:RESTAURANT_CONFIG.name,
                 short_name:RESTAURANT_CONFIG.shortName,
                 logo:RESTAURANT_CONFIG.logo,
@@ -841,19 +1099,26 @@ export default async function handler(req, res) {
             birthday_claims:user.cumpleanos_canjes||{},
             reviews:reviewsSnap.val()||{},
             promos,
-            whatsapp:String(contact.whatsapp||RESTAURANT_CONFIG.whatsapp).replace(/\D/g,"").slice(0,15)
+            whatsapp:String(contact.whatsapp||tenantCfg?.whatsapp||RESTAURANT_CONFIG.whatsapp).replace(/\D/g,"").slice(0,15)
         });
     }
 
-    if (req.method === "GET" && String(req.query.action || "") === "menu_catalog") {
-        const snap=await admin.database().ref("config/menu_catalog").once("value");
-        return res.status(200).json({catalog:normalizedCatalog(snap.val()||catalogFallback(),false)});
+    if(req.method==="GET"&&req.query.action==="menu_photo")return getMenuPhoto(req,res);
+
+    if (req.method === "GET" && req.query.action === "menu_catalog") {
+        const {catalog,settings}=await loadMenuCatalog(requestDb(req),tenantFromRequest(req));
+        return res.status(200).json({catalog,categories:settings.categories,generalModifierGroups:generalModifierGroups(settings)});
     }
 
-    if (req.method === "GET" && String(req.query.action || "") === "admin_catalog") {
+    if (req.method === "GET" && req.query.action === "admin_catalog") {
         if(!requireAdmin(req,res))return;
-        const snap=await admin.database().ref("config/menu_catalog").once("value");
-        return res.status(200).json({catalog:normalizedCatalog(snap.val()||catalogFallback(),true)});
+        return res.status(200).json(await loadMenuCatalog(requestDb(req),tenantFromRequest(req),true));
+    }
+
+    if(req.method==="POST"&&req.body?.action==="menu_settings_save")return saveMenuSettings(req,res);
+
+    if (req.method === "POST" && req.body?.action === "catalog_item_save") {
+        return saveCatalogItem(req,res);
     }
 
     if (req.method === "POST" && req.body?.action === "catalog_save") {
@@ -874,7 +1139,14 @@ export default async function handler(req, res) {
             clean[pid]={name,category:cleanOrderText(p?.category||"OTROS",80),price,active:p?.active!==false,image:cleanOrderText(p?.image,800),description:cleanOrderText(p?.description,240),modifiers};
         }
         if(!Object.keys(clean).length)return res.status(400).json({error:"El catálogo no puede quedar vacío"});
-        await admin.database().ref("config/menu_catalog").set(clean);
+        const ref=requestDb(req).ref("config/menu_catalog");
+        await ref.transaction(current=>Object.fromEntries(Object.entries(clean).map(([pid,item])=>{
+            const stored=current?.[pid];
+            if(!stored)return [pid,item];
+            const {photoData,modifierGroupIds,modifierGroupRules,type,groups}=stored;
+            return [pid,{...item,...(item.image===stored.image&&photoData?{photoData}:{}),
+                ...(modifierGroupIds?{modifierGroupIds}:{}),...(modifierGroupRules?{modifierGroupRules}:{}),...(type==="combo"?{type,groups}:{})}];
+        })));
         return res.status(200).json({success:true,catalog:clean});
     }
 
@@ -916,7 +1188,7 @@ export default async function handler(req, res) {
 
             if (action === "push_sync") {
                 const agora = new Date().toISOString();
-                const userRef = admin.database().ref(`users/${uid}`);
+                const userRef = requestDb(req).ref(`users/${uid}`);
                 const userSnap = await userRef.once("value");
                 if (!userSnap.exists()) return res.status(404).json({ error:"Cliente no encontrado" });
 
@@ -943,7 +1215,7 @@ export default async function handler(req, res) {
 
             if (action === "google_review_clicked") {
                 const agora = new Date().toISOString();
-                const userRef = admin.database().ref(`users/${uid}`);
+                const userRef = requestDb(req).ref(`users/${uid}`);
                 const userSnap = await userRef.once("value");
                 if (!userSnap.exists()) return res.status(404).json({ error:"Cliente no encontrado" });
 
@@ -961,14 +1233,14 @@ export default async function handler(req, res) {
 
             if (estrelas < 1 || estrelas > 5) return res.status(400).json({ error:"Calificación inválida" });
 
-            const userRef = admin.database().ref(`users/${uid}`);
+            const userRef = requestDb(req).ref(`users/${uid}`);
             const userSnap = await userRef.once("value");
             if (!userSnap.exists()) return res.status(404).json({ error:"Cliente no encontrado" });
 
             const user = userSnap.val() || {};
             const agora = new Date().toISOString();
-            const feedbackRef = admin.database().ref("feedback").push();
-            await admin.database().ref().update({
+            const feedbackRef = requestDb(req).ref("feedback").push();
+            await requestDb(req).ref().update({
                 [`feedback/${feedbackRef.key}`]: {
                     user_id: uid,
                     nome: user.nome || user.nombre || "",
@@ -993,14 +1265,14 @@ export default async function handler(req, res) {
         if (!/^user_\d+$/.test(uid)) return res.status(400).json({ error:"Cliente inválido" });
         if (!requireClientOrAdmin(req,res,uid)) return;
 
-        const snapshot = await admin.database().ref(`users/${uid}`).once("value");
+        const snapshot = await requestDb(req).ref(`users/${uid}`).once("value");
 
         if (!snapshot.exists()) {
             return res.status(404).json({ error: "Cliente no encontrado" });
         }
 
         const cliente = snapshot.val();
-        const reviewsSnap = await admin.database().ref("config/reviews").once("value");
+        const reviewsSnap = await requestDb(req).ref("config/reviews").once("value");
         const reviewsCfg = reviewsSnap.val() || {};
 
         return res.status(200).json({
