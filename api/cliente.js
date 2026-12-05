@@ -960,6 +960,14 @@ async function handlePlaceAutocomplete(req, res, company) {
     }
 }
 
+async function handleDeliveryAddress(req, res) {
+    const coordinates = destinationWaypoint(req.body?.destination)?.location?.latLng;
+    if (!coordinates) return res.status(400).json({error:"Indica una ubicación válida."});
+    const apiKey = String(process.env.GOOGLE_GEOCODING_API_KEY || process.env.GOOGLE_ROUTES_API_KEY || "").trim();
+    const address = apiKey ? await addressFromDeliveryLocation(coordinates, apiKey) : "";
+    return res.status(200).json({address});
+}
+
 async function handleDeliveryQuote(req, res, company) {
     try {
         const quote = await secureDeliveryQuote({ ...req.body, deliveryDestination: req.body.destination }, requestDb(req), company);
@@ -1042,11 +1050,12 @@ export default async function handler(req, res) {
     }
 
     const deliveryAction = req.method === "GET" ? req.query?.action : req.method === "POST" ? req.body?.action : "";
-    if (["delivery_settings", "delivery_quote", "place_autocomplete", "order_create"].includes(deliveryAction)) {
+    if (["delivery_settings", "delivery_address", "delivery_quote", "place_autocomplete", "order_create"].includes(deliveryAction)) {
         const company = await deliveryCompany(req);
         if (!company?.modules?.delivery) return res.status(403).json({error:"El módulo Delivery no está habilitado para este restaurante."});
         if (deliveryAction === "delivery_settings") return handleDeliverySettings(req, res, company);
         if (req.method === "POST") {
+            if (deliveryAction === "delivery_address") return handleDeliveryAddress(req, res);
             if (deliveryAction === "delivery_quote") return handleDeliveryQuote(req, res, company);
             if (deliveryAction === "place_autocomplete") return handlePlaceAutocomplete(req, res, company);
             const uid = cleanOrderText(req.body?.uid, 80);
