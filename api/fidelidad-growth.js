@@ -1,19 +1,13 @@
-import admin from "firebase-admin";
-import { requireAdmin } from "./_admin-auth.js";
-import { enviarNotificacao } from "./_onesignal.js";
+import { getFirebaseAdmin } from "../lib/server/firebase.js";
+import { requireAdmin, isValidSession as isAdminSession } from "../lib/server/admin-auth.js";
+import { requireClient } from "../lib/server/client-auth.js";
+import { enviarNotificacao } from "../lib/server/onesignal.js";
+import { getRestaurantConfig } from "../lib/server/restaurant-config.js";
+import { tenantDatabase, requireTenant } from "../lib/server/tenant-data.js";
+const CFG=getRestaurantConfig();
 
-if (!admin.apps.length) {
-  admin.initializeApp({
-    credential: admin.credential.cert({
-      projectId: process.env.FIREBASE_PROJECT_ID,
-      clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-      privateKey: process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, "\n")
-    }),
-    databaseURL: "https://fidelidade-app-9671c-default-rtdb.firebaseio.com"
-  });
-}
+const admin=getFirebaseAdmin();
 
-const db=admin.database();
 const validUid=uid=>/^user_\d+$/.test(String(uid||""));
 const daysSince=v=>{const t=Date.parse(String(v||""));return Number.isFinite(t)?Math.max(0,Math.floor((Date.now()-t)/86400000)):null};
 const money=n=>Math.round((Number(n)||0)*100)/100;
@@ -39,11 +33,34 @@ function missionProgress(m,stats){
   return {value:money(value),target,percent:Math.min(100,Math.round((value/target)*100)),completed:value>=target};
 }
 
-async function loadAll(){
-  const [usersSnap,txSnap,rewardsSnap,missionsSnap,autosSnap,vipSnap,surpriseSnap]=await Promise.all([
+function vipKey(level){return String(level||"").toLowerCase().replace("plata","plata").replace("oro","oro").replace("diamante","diamante").replace("bronce","bronce")}
+function vipBenefitsFor(config,level){
+  const key=vipKey(level), structured=Array.isArray(config?.benefits?.[key])?config.benefits[key].filter(x=>x&&x.active!==false&&String(x.title||"").trim()).slice(0,2):[];
+  if(structured.length)return structured;
+  const legacyMap={Bronce:config?.beneficio_bronce,Plata:config?.beneficio_plata,Oro:config?.beneficio_ouro,Diamante:config?.beneficio_diamante};
+  const text=String(legacyMap[level]||"").trim();
+  return text?[{id:key+"_1",title:text,description:"",type:"custom",value:0,uses:1,period:"monthly",active:true}]:[];
+}
+function benefitPeriodKey(benefit,level,now=new Date()){
+  if(String(benefit?.period||"monthly")==="level")return "level_"+vipKey(level);
+  return now.toISOString().slice(0,7);
+}
+function benefitIcon(type){return type==="free_delivery"?"🚚":type==="percent_discount"?"%":type==="fixed_discount"?"💵":type==="gift"?"🎁":"👑"}
+function benefitDescription(b){
+  const desc=String(b?.description||"").trim();if(desc)return desc;
+  if(b?.type==="free_delivery")return "Envío gratis";
+  if(b?.type==="percent_discount")return Number(b?.value||0)+"% de descuento";
+  if(b?.type==="fixed_discount")return "MX$"+Number(b?.value||0)+" de descuento";
+  if(b?.type==="gift")return "Beneficio de cortesía";
+  return String(b?.title||"Beneficio VIP");
+}
+
+async function loadAll(db){
+  const [usersSnap,txSnap,rewardsSnap,missionsSnap,autosSnap,vipSnap,baseSnap]=await Promise.all([
     db.ref("users").once("value"),db.ref("transacoes").once("value"),db.ref("recompensas").once("value"),
     db.ref("fidelity_missions").once("value"),db.ref("fidelity_automations").once("value"),
-    db.ref("config/niveles_vip").once("value"),db.ref("config/fidelity_surprise").once("value")
+    db.ref("config/niveles_vip").once("value"),
+    db.ref("config/loyalty_base").once("value")
   ]);
   const users=usersSnap.val()||{},txRaw=txSnap.val()||{},byUser=new Map();
   Object.values(txRaw).forEach(x=>{const uid=String(x.user_id||x.uid||"");if(!uid)return;if(!byUser.has(uid))byUser.set(uid,[]);byUser.get(uid).push(x||{})});
@@ -53,7 +70,7 @@ async function loadAll(){
     missions:Object.entries(missionsSnap.val()||{}).map(([id,x])=>({id,...x})).sort((a,b)=>String(b.created_at||"").localeCompare(String(a.created_at||""))),
     automations:Object.entries(autosSnap.val()||{}).map(([id,x])=>({id,...x})),
     vip:vipSnap.val()||{},
-    surprise:surpriseSnap.val()||{}
+    base:baseSnap.val()||{}
   };
 }
 
@@ -86,43 +103,88 @@ export default async function handler(req,res){
   res.setHeader("Cache-Control","no-store");
   if(req.method==="OPTIONS")return res.status(200).end();
   try{
+    const tenant=await requireTenant(admin,req,res);
+    if(!tenant)return;
+    const db=tenantDatabase(admin.database(),tenant);
     if(req.method==="GET"&&req.query.uid){
       const uid=String(req.query.uid||"").trim();
       if(!validUid(uid))return res.status(400).json({error:"Cliente inválido"});
-      const all=await loadAll(),user=all.users[uid];
+      if(!isAdminSession(req)&&!requireClient(req,res,uid))return;
+      const all=await loadAll(db),user=all.users[uid];
       if(!user)return res.status(404).json({error:"Cliente no encontrado"});
       const stats=customerStats(uid,user,all.byUser.get(uid)||[]);
       const points=Number(user.pontos||0),acc=Number(user.pontos_acumulados??points);
       const nextReward=all.rewards.find(r=>Number(r.pontos||0)>points)||null;
+      const pesosPorPunto=Math.max(1,Math.min(1000,Number(all.base.pesos_por_punto||10)));
       const vip=all.vip.ativo===false?"":acc>=Number(all.vip.diamante||1500)?"Diamante":acc>=Number(all.vip.ouro||800)?"Oro":acc>=Number(all.vip.prata||300)?"Plata":"Bronce";
       const claims=user.mission_claims||{};
       const missions=all.missions.filter(m=>m.ativa!==false).map(m=>({...m,progress:missionProgress(m,stats),claimed:claims[m.id]===true}));
       const badges=[];
-      if(stats.compras>=1)badges.push({icon:"🥉",name:"Primera compra"});
-      if(stats.compras>=3)badges.push({icon:"🔥",name:"Cliente frecuente"});
-      if(stats.compras>=10)badges.push({icon:"🏆",name:"10 compras"});
-      if(stats.gasto>=2500)badges.push({icon:"💎",name:"Cliente premium"});
+      if(stats.compras>=1)badges.push({icon:"🛍️",name:"Primera compra",text:"Realizaste tu primera compra."});
+      if(stats.compras>=10)badges.push({icon:"🏆",name:"10 compras",text:"Llegaste a 10 compras registradas."});
+      if(stats.canjes>=1)badges.push({icon:"🎁",name:"Primer canje",text:"Canjeaste tu primera recompensa."});
+      if(Number(user.referidos_recompensados||0)>=1)badges.push({icon:"🤝",name:"Primer referido",text:"Un amigo referido completó su primera compra válida."});
+      const memberDays=daysSince(user.created_at);
+      if(memberDays!=null&&memberDays>=365)badges.push({icon:"🎂",name:"1 año como cliente",text:"Cumpliste un año en el programa de fidelidad."});
       return res.status(200).json({
         success:true,
         client:{uid,nome:user.nome||user.nombre||"",pontos:points,pontos_acumulados:acc,vip,compras:stats.compras,gasto:stats.gasto},
-        next_reward:nextReward?{...nextReward,faltan:Math.max(0,Number(nextReward.pontos||0)-points),compra_aprox:Math.max(0,(Number(nextReward.pontos||0)-points)*10)}:null,
+        next_reward:nextReward?{...nextReward,faltan:Math.max(0,Number(nextReward.pontos||0)-points),compra_aprox:Math.max(0,(Number(nextReward.pontos||0)-points)*pesosPorPunto)}:null,
+        loyalty_rule:{pesos_por_punto:pesosPorPunto},
         missions,badges,
-        surprise:(()=>{
-          if(all.surprise.ativa===false)return null;
-          const rank={Bronce:0,Plata:1,Oro:2,Diamante:3};
-          return (rank[vip]??0)>=(rank[String(all.surprise.min_nivel||"Bronce")]??0)?all.surprise:null;
-        })(),
-        benefits:[
-          vip==="Oro"||vip==="Diamante"?{icon:"👑",title:"Beneficio VIP",text:vip==="Diamante"?"Acceso a beneficios Diamante":"Beneficios exclusivos nivel Oro"}:null,
-          stats.compras>=3?{icon:"🔥",title:"Cliente frecuente",text:"Ya formas parte de nuestros clientes frecuentes."}:null
-        ].filter(Boolean)
+        benefits:vipBenefitsFor(all.vip,vip).map(b=>{
+          const period_key=benefitPeriodKey(b,vip),used=Math.max(0,Number(user?.vip_benefit_usage?.[b.id]?.[period_key]||0)),limit=Math.max(1,Number(b.uses||1));
+          return {id:b.id,icon:benefitIcon(b.type),title:b.title,text:benefitDescription(b),description:String(b.description||""),type:b.type||"custom",value:Number(b.value||0),period:b.period||"monthly",period_key,limit,used,remaining:Math.max(0,limit-used),available:used<limit};
+        })
       });
+    }
+
+    if(req.method==="POST"&&["request_vip_benefit","redeem_vip_benefit"].includes(String(req.body?.action||""))){
+      const uid=String(req.body?.uid||"").trim(),benefitId=String(req.body?.benefit_id||"").trim();
+      const channel=["remote","counter","delivery"].includes(String(req.body?.channel||""))?String(req.body.channel):"remote";
+      if(!validUid(uid)||!benefitId)return res.status(400).json({error:"Datos inválidos"});
+      if(channel==="counter"){
+        if(!requireAdmin(req,res))return;
+      }else if(!requireClient(req,res,uid))return;
+      const all=await loadAll(db),user=all.users[uid];
+      if(!user)return res.status(404).json({error:"Cliente no encontrado"});
+      if(all.vip.ativo===false)return res.status(400).json({error:"Los niveles VIP están desactivados"});
+      const points=Number(user.pontos||0),acc=Number(user.pontos_acumulados??points);
+      const vip=acc>=Number(all.vip.diamante||1500)?"Diamante":acc>=Number(all.vip.ouro||800)?"Oro":acc>=Number(all.vip.prata||300)?"Plata":"Bronce";
+      const benefit=vipBenefitsFor(all.vip,vip).find(b=>String(b.id)===benefitId&&b.active!==false);
+      if(!benefit)return res.status(404).json({error:"Este beneficio no está disponible para tu nivel actual"});
+      const periodKey=benefitPeriodKey(benefit,vip),limit=Math.max(1,Math.min(20,Number(benefit.uses||1)));
+      const used=Math.max(0,Number(user?.vip_benefit_usage?.[benefitId]?.[periodKey]||0));
+      if(used>=limit)return res.status(409).json({error:"Ya utilizaste todos los usos disponibles de este beneficio",remaining:0});
+
+      const existingSnap=await db.ref("vip_benefit_requests").orderByChild("uid").equalTo(uid).once("value");
+      const nowMs=Date.now();
+      const existing=Object.entries(existingSnap.val()||{}).find(([id,x])=>String(x?.benefit_id)===benefitId&&x?.status==="pending"&&Date.parse(String(x?.expires_at||""))>nowMs);
+      if(existing){
+        const [id,x]=existing;
+        if(x.channel!==channel)await db.ref("vip_benefit_requests/"+id).update({channel});
+        return res.status(200).json({success:true,request_id:id,code:x.code,status:"pending",expires_at:x.expires_at,title:x.benefit_title,text:x.benefit_text,channel,reused:true});
+      }
+
+      const reqRef=db.ref("vip_benefit_requests").push();
+      const now=new Date(),expires=new Date(now.getTime()+30*60000).toISOString();
+      const code=("VIP-"+reqRef.key.slice(-6)).toUpperCase();
+      const value={
+        uid,nome:user.nome||user.nombre||"",telefone:user.telefone||"",level:vip,
+        benefit_id:benefitId,benefit_title:benefit.title||"Beneficio VIP",benefit_text:benefitDescription(benefit),
+        benefit_type:benefit.type||"custom",benefit_value:Number(benefit.value||0),
+        period_key:periodKey,limit,used_at_request:used,channel,code,status:"pending",
+        created_at:now.toISOString(),expires_at:expires
+      };
+      await reqRef.set(value);
+      return res.status(200).json({success:true,request_id:reqRef.key,code,status:"pending",expires_at:expires,title:value.benefit_title,text:value.benefit_text,channel});
     }
 
     if(req.method==="POST"&&String(req.body?.action||"")==="claim_mission"){
       const uid=String(req.body?.uid||"").trim(),id=String(req.body?.id||"").trim();
       if(!validUid(uid)||!id)return res.status(400).json({error:"Datos inválidos"});
-      const all=await loadAll(),user=all.users[uid],mission=all.missions.find(m=>m.id===id&&m.ativa!==false);
+      if(!requireClient(req,res,uid))return;
+      const all=await loadAll(db),user=all.users[uid],mission=all.missions.find(m=>m.id===id&&m.ativa!==false);
       if(!user||!mission)return res.status(404).json({error:"Misión no encontrada"});
       if(user.mission_claims?.[id]===true)return res.status(409).json({error:"Premio ya reclamado"});
       const stats=customerStats(uid,user,all.byUser.get(uid)||[]),progress=missionProgress(mission,stats);
@@ -142,20 +204,52 @@ export default async function handler(req,res){
 
     if(!requireAdmin(req,res))return;
     if(req.method==="GET"){
-      const all=await loadAll();
+      const all=await loadAll(db);
       const stats=Object.entries(all.users).filter(([uid])=>validUid(uid)).map(([uid,u])=>customerStats(uid,u,all.byUser.get(uid)||[]));
       const segments=segmentCounts(stats);
       const revenue=money(stats.reduce((s,x)=>s+x.gasto,0));
       const redeemed=stats.reduce((s,x)=>s+x.canjes,0);
       const automationPreview=all.automations.map(a=>({...a,audiencia:stats.filter(s=>automationMatch(a,s,all.rewards)).length}));
+      const requestSnap=await db.ref("vip_benefit_requests").orderByChild("status").equalTo("pending").once("value");
+      const benefit_requests=Object.entries(requestSnap.val()||{}).map(([id,x])=>({id,...x}))
+        .filter(x=>Date.parse(String(x.expires_at||""))>Date.now())
+        .sort((a,b)=>String(b.created_at||"").localeCompare(String(a.created_at||"")));
       return res.status(200).json({
-        success:true,missions:all.missions,automations:automationPreview,surprise:all.surprise,
+        success:true,missions:all.missions,automations:automationPreview,benefit_requests,
         segments,roi:{ventas_fidelidad:revenue,clientes_con_compra:stats.filter(x=>x.compras>0).length,compras:stats.reduce((s,x)=>s+x.compras,0),canjes:redeemed,ticket_medio:stats.reduce((s,x)=>s+x.compras,0)?money(revenue/stats.reduce((s,x)=>s+x.compras,0)):0}
       });
     }
 
     if(req.method==="POST"){
       const action=String(req.body?.action||"");
+      if(action==="confirm_vip_benefit"||action==="reject_vip_benefit"){
+        const id=String(req.body?.id||"").trim();
+        if(!id)return res.status(400).json({error:"Solicitud inválida"});
+        const ref=db.ref("vip_benefit_requests/"+id),snap=await ref.once("value");
+        if(!snap.exists())return res.status(404).json({error:"Solicitud no encontrada"});
+        const request=snap.val()||{};
+        if(request.status!=="pending")return res.status(409).json({error:"Esta solicitud ya fue procesada"});
+        if(Date.parse(String(request.expires_at||""))<=Date.now()){
+          await ref.update({status:"expired",processed_at:new Date().toISOString()});
+          return res.status(409).json({error:"La solicitud expiró"});
+        }
+        if(action==="reject_vip_benefit"){
+          await ref.update({status:"rejected",processed_at:new Date().toISOString(),processed_by:"Administrador"});
+          return res.status(200).json({success:true,status:"rejected"});
+        }
+        const usageRef=db.ref(`users/${request.uid}/vip_benefit_usage/${request.benefit_id}/${request.period_key}`);
+        const limit=Math.max(1,Math.min(20,Number(request.limit||1)));
+        const tx=await usageRef.transaction(current=>{
+          const used=Math.max(0,Number(current||0));
+          if(used>=limit)return;
+          return used+1;
+        },undefined,false);
+        if(!tx.committed)return res.status(409).json({error:"El cliente ya agotó este beneficio"});
+        const used=Math.max(0,Number(tx.snapshot.val()||0)),now=new Date().toISOString();
+        await ref.update({status:"confirmed",processed_at:now,processed_by:"Administrador",use_number:used});
+        await db.ref("vip_benefit_redemptions").push().set({...request,request_id:id,status:"redeemed",use_number:used,confirmed_at:now});
+        return res.status(200).json({success:true,status:"confirmed",used,remaining:Math.max(0,limit-used)});
+      }
       if(action==="save_mission"){
         const id=String(req.body?.id||"").trim(),ref=id?db.ref("fidelity_missions/"+id):db.ref("fidelity_missions").push();
         const value={titulo:String(req.body?.titulo||"").trim().slice(0,80),descripcion:String(req.body?.descripcion||"").trim().slice(0,180),tipo:["compras","gasto","puntos"].includes(req.body?.tipo)?req.body.tipo:"compras",meta:Math.max(1,Number(req.body?.meta||1)),dias:Math.max(1,Math.min(365,Number(req.body?.dias||30))),premio_puntos:Math.max(0,Number(req.body?.premio_puntos||0)),premio_texto:String(req.body?.premio_texto||"").trim().slice(0,100),ativa:req.body?.ativa!==false,created_at:new Date().toISOString()};
@@ -170,18 +264,14 @@ export default async function handler(req,res){
         await ref.set(value);return res.status(200).json({success:true,id:ref.key});
       }
       if(action==="delete_automation"){await db.ref("fidelity_automations/"+String(req.body?.id||"")).remove();return res.status(200).json({success:true})}
-      if(action==="save_surprise"){
-        const value={ativa:req.body?.ativa!==false,titulo:String(req.body?.titulo||"").trim().slice(0,80),texto:String(req.body?.texto||"").trim().slice(0,180),min_nivel:String(req.body?.min_nivel||"Bronce"),updated_at:new Date().toISOString()};
-        await db.ref("config/fidelity_surprise").set(value);return res.status(200).json({success:true});
-      }
       if(action==="run_automation"){
-        const id=String(req.body?.id||""),all=await loadAll(),a=all.automations.find(x=>x.id===id);
+        const id=String(req.body?.id||""),all=await loadAll(db),a=all.automations.find(x=>x.id===id);
         if(!a)return res.status(404).json({error:"Automatización no encontrada"});
         const stats=Object.entries(all.users).filter(([uid])=>validUid(uid)).map(([uid,u])=>customerStats(uid,u,all.byUser.get(uid)||[]));
         const targets=stats.filter(s=>automationMatch(a,s,all.rewards)).slice(0,100);
         let sent=0;
         for(const s of targets){
-          const out=await enviarNotificacao({uid:s.uid,telefone:s.user.telefone||"",titulo:a.titulo,mensagem:a.mensaje,url:"https://fidelidad-uai-so.vercel.app/"}).catch(()=>null);
+          const out=await enviarNotificacao({uid:s.uid,telefone:s.user.telefone||"",titulo:a.titulo,mensagem:a.mensaje,url: CFG.domain+"/"}).catch(()=>null);
           if(out&&!out.error)sent++;
         }
         await db.ref("fidelity_automation_runs").push().set({automation_id:id,audiencia:targets.length,enviados:sent,data:new Date().toISOString()});

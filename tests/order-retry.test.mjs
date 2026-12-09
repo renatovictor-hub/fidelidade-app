@@ -1,5 +1,5 @@
 import {readFileSync} from 'node:fs';
-import {createHash,webcrypto} from 'node:crypto';
+import crypto, {webcrypto} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import vm from 'node:vm';
@@ -7,9 +7,14 @@ import vm from 'node:vm';
 const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
 const api=read('api/cliente.js');
 const tracker=read('menu-order-tracker.js');
-const begin=api.indexOf('const RESTAURANT');
+const begin=api.indexOf('function orderRequestDigest');
 const end=api.indexOf('async function handleCustomersGet');
-const runApi=new Function('admin','createHash','console',api.slice(begin,end)+'\nreturn handleOrderCreate;');
+const beginOfPublic=api.indexOf('function publicOrder(');
+const endOfPublic=api.indexOf('\nasync function notifyOrderStatus',beginOfPublic);
+const clean=(value,max=220)=>String(value??'').trim().slice(0,max);
+const money=value=>Math.round((Number(value)||0)*100)/100;
+const runApi=new Function('requestDb','crypto','console','loadMenuCatalog','tenantFromRequest','secureOrderItems','generalModifierGroups','priceModifiers','claimVipRequestForOrder','applyVipBenefitToOrder','secureDeliveryQuote','cleanOrderText','cleanOrderMoney',
+  "const ORDER_STATUS={received:{label:'Pedido enviado'}};\n"+api.slice(beginOfPublic,endOfPublic)+'\n'+api.slice(begin,end)+'\nreturn handleOrderCreate;');
 const snap=value=>({val:()=>value,exists:()=>value!=null});
 
 function setupAPI(){
@@ -31,7 +36,16 @@ function setupAPI(){
       }
     };
   }
-  const handler=runApi({database:()=>({ref})},createHash,{warn(){}});
+  let loadCatalogCount=0, quoteCount=0, vipCount=0;
+  const handler=runApi(()=>({ref}),crypto,{warn(){}},
+    async()=>{loadCatalogCount++;return {catalog:{test:{type:'product'}},settings:{}};},()=> 'uai-so',
+    items=>({items:items.map(item=>({...item,productId:'test',unitPrice:50})),invalid:false}),()=>[],
+    ()=>({modifierTotal:0,modifierDetails:[],validated:[]}),
+    async(_db,id,uid,orderId)=>{vipCount++;return {id,benefit_title:'Test',benefit_type:'fixed_discount',benefit_value:10};},
+    (_vip,subtotal,fee)=>({discount:10,deliveryFee:fee,total:subtotal+fee-10}),
+    async()=>{quoteCount++;if(states.failQuote)throw Error('new quote unavailable');return {fee:30,distanceKm:2,durationMinutes:5};},
+    clean,money);
+  states.getCounts=()=>[loadCatalogCount,quoteCount,vipCount];
   const payload={action:'order_create',uid:'user_1',name:'Teste',phone:'5555550100',items:[{name:'Coxinha',qty:1,unitPrice:50}],fulfillment:'pickup',total:50,requestId:'a'.repeat(32)};
   const submit=async (body=payload)=>{
     const result={};
@@ -108,7 +122,7 @@ function frontend({storage=new Map(),denyStorage=false,denyWhatsApp=false,noPopu
     document:{querySelector:()=>true,getElementById:id=>elements[id]},
     submitOrder(){},open:()=>noPopup?null:popup,
     selectedValue:key=>({fulfillment:'pickup',orderTime:'now',payment:'cash'})[key],
-    cart:[{lineId:'fixture-line-8',unitPrice:50}],cartItems:()=>context.cart.map(line=>({line,p:{name:'Coxinha'},qty:1})),
+    cart:[{lineId:'fixture-line-8',unitPrice:50}],cartItems:()=>context.cart.map(line=>({line,p:{id:'test',name:'Coxinha'},qty:1})),
     deliveryFee:()=>0,deliveryLocation:null,deliveryQuote:null,MXN:new Intl.NumberFormat('es-MX',{style:'currency',currency:'MXN'}),
     checkoutError:message=>errors.push(message),renderCartBadge(){},fetch:async (url,request)=>{
       assert.equal(url,'/api/cliente');
@@ -117,6 +131,11 @@ function frontend({storage=new Map(),denyStorage=false,denyWhatsApp=false,noPopu
       const result=await submit(body);
       return {ok:result.status<300,json:async()=>result.json};
     }};
+  context.qs=new URLSearchParams();
+  context.$=id=>elements[id];
+  const post=context.fetch;
+  context.fetch=(url,request)=>url.startsWith('/api/cliente?')?
+    Promise.resolve({ok:true,json:async()=>url.includes('public_config')?{whatsapp:'525555550100'}:{catalog:{}}}):post(url,request);
   context.window=context;
   vm.runInNewContext(tracker,context);
   return {context,posts,errors,delivered,elements,storage};
@@ -161,8 +180,31 @@ test('without a popup, the checkout uses same-tab WhatsApp and confirms only onc
   assert.equal(f.orders().length,1);
 });
 
+test('delivery and VIP replay use the saved total without a second quote or claim',async()=>{
+  const f=setupAPI();
+  const payload={...f.payload,fulfillment:'delivery',deliveryFee:30,benefit_request_id:'vip-fixture'};
+  const first=await f.submit(payload);
+  assert.equal(first.status,201);
+  assert.equal(first.json.order.total,70);
+  f.states.failQuote=true;
+  const retry=await f.submit(payload);
+  assert.equal(retry.status,200);
+  assert.equal(retry.json.order.total,70);
+  assert.deepEqual(f.states.getCounts(),[1,1,1]);
+});
+
+test('an updated delivery quote is returned without writing an order',async()=>{
+  const f=setupAPI();
+  const payload={...f.payload,fulfillment:'delivery',deliveryFee:25};
+  const response=await f.submit(payload);
+  assert.equal(response.status,409);
+  assert.equal(response.json.code,'DELIVERY_FEE_CHANGED');
+  assert.equal(response.json.quote.fee,30);
+  assert.equal(f.orders().length,0);
+});
+
 test('the checkout page includes the confirmation UI and versioned script',()=>{
   const html=read('menu-videos.html');
   for(const id of ['orderReceipt','orderReceiptText','orderReceiptWhatsApp'])assert.match(html,new RegExp('id="'+id+'"'));
-  assert.match(html,/menu-order-tracker\.js\?v=20261209-1/);
+  assert.match(html,/menu-order-tracker\.js\?v=20261209-2/);
 });

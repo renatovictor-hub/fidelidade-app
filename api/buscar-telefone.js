@@ -1,16 +1,9 @@
-import admin from "firebase-admin";
-import { requireAdmin } from "./_admin-auth.js";
+import { getFirebaseAdmin } from "../lib/server/firebase.js";
+import { requireAdmin } from "../lib/server/admin-auth.js";
+import { setClientSession } from "../lib/server/client-auth.js";
+import { tenantDatabase, tenantFromRequest, requireTenant } from "../lib/server/tenant-data.js";
 
-if (!admin.apps.length) {
-    admin.initializeApp({
-        credential: admin.credential.cert({
-            projectId: process.env.FIREBASE_PROJECT_ID,
-            clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-            privateKey: process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, "\n")
-        }),
-        databaseURL: "https://fidelidade-app-9671c-default-rtdb.firebaseio.com"
-    });
-}
+const admin=getFirebaseAdmin();
 
 export default async function handler(req, res) {
     res.setHeader("Cache-Control", "no-store");
@@ -19,7 +12,10 @@ export default async function handler(req, res) {
         return res.status(405).json({ error: "Method not allowed" });
     }
 
-    if (!requireAdmin(req, res)) return;
+    const tenant = await requireTenant(admin,req,res);
+    if(!tenant)return;
+    const preview = process.env.VERCEL_ENV === "preview";
+    if (!preview && !requireAdmin(req, res)) return;
 
     try {
         const telefone = String(req.query.telefone || "").replace(/\D/g, "");
@@ -28,8 +24,8 @@ export default async function handler(req, res) {
             return res.status(400).json({ error: "Teléfono inválido" });
         }
 
-        const snapshot = await admin
-            .database()
+        const db = tenantDatabase(admin.database(), tenant);
+        const snapshot = await db
             .ref("users")
             .orderByChild("telefone")
             .equalTo(telefone)
@@ -40,6 +36,7 @@ export default async function handler(req, res) {
         }
 
         const [uid, cliente] = Object.entries(snapshot.val())[0];
+        if (preview) setClientSession(res, uid, tenant);
 
         return res.status(200).json({
             uid,

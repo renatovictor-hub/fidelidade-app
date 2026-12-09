@@ -1,15 +1,7 @@
-import admin from "firebase-admin";
+import { getFirebaseAdmin } from "../lib/server/firebase.js";
+import { tenantDatabase, tenantFromRequest, requireTenant } from "../lib/server/tenant-data.js";
 
-if (!admin.apps.length) {
-    admin.initializeApp({
-        credential: admin.credential.cert({
-            projectId: process.env.FIREBASE_PROJECT_ID,
-            clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-            privateKey: process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, "\n")
-        }),
-        databaseURL: "https://fidelidade-app-9671c-default-rtdb.firebaseio.com"
-    });
-}
+const admin=getFirebaseAdmin();
 
 export default async function handler(req, res) {
     res.setHeader("Cache-Control", "public, max-age=0, s-maxage=30, stale-while-revalidate=60");
@@ -19,7 +11,10 @@ export default async function handler(req, res) {
     }
 
     try {
-        const snapshot = await admin.database().ref("recompensas").once("value");
+        const tenant=await requireTenant(admin,req,res);
+        if(!tenant)return;
+        const db=tenantDatabase(admin.database(),tenant);
+        const snapshot = await db.ref("recompensas").once("value");
         const data = snapshot.val() || {};
 
         const recompensas = Object.entries(data)
