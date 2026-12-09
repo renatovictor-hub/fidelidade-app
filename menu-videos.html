@@ -92,6 +92,10 @@
         <div id="checkoutSummary" class="checkout-summary"></div><div id="checkoutError" class="checkout-error" role="alert"></div>
         <button class="primary whatsapp" type="submit">CONFIRMAR POR WHATSAPP</button>
       </form>
+      <div id="orderReceipt" class="delivery-status" hidden>
+        <p id="orderReceiptText" role="status"></p>
+        <a id="orderReceiptWhatsApp" class="primary" target="_blank" rel="noopener noreferrer">Abrir WhatsApp</a>
+      </div>
     </section>
   </div>
   <div id="toast" class="toast" role="status"></div>
@@ -237,6 +241,6 @@ document.addEventListener('keydown',event=>{if(event.key!=='Escape')return;if($(
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState!=='visible')return document.querySelectorAll('video').forEach(v=>v.pause());if(videoProductId)$('popupVideo').play().catch(()=>{});else if(menuView==='explore')document.querySelector(`.dish[data-index="${activeIndex}"] video`)?.play().catch(()=>{})});
 renderFeed();renderCartBadge();setView(menuView);hydrateCheckoutProfile(false);
 </script>
-<script src="/menu-order-tracker.js?v=20260912-1"></script>
+<script src="/menu-order-tracker.js?v=20261209-1"></script>
 </body>
 </html>

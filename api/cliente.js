@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import admin from "firebase-admin";
 import { requireAdmin } from "./_admin-auth.js";
 import { enviarNotificacao } from "./_onesignal.js";
@@ -80,31 +81,31 @@ async function notifyOrderStatus(order) {
     }).catch(() => null);
 }
 
+function orderHash(value) {
+    return createHash("sha256").update(value).digest("hex");
+}
+
 async function handleOrderCreate(req, res) {
     const body = req.body || {};
     const uid = cleanOrderText(body.uid, 80);
     if (uid && !/^user_\d+$/.test(uid)) return res.status(400).json({ error:"Cliente inválido" });
     const items = cleanOrderItems(body.items);
     if (!items.length) return res.status(400).json({ error:"El pedido no tiene productos" });
+    const requestId = body.requestId;
+    if (requestId !== undefined && (typeof requestId !== "string" || !/^[a-f0-9]{32}$/i.test(requestId))) {
+        return res.status(400).json({ error:"Identificador del intento inválido" });
+    }
 
     const db = admin.database();
-    const orderRef = db.ref("pedidos").push();
+    const orders = db.ref("pedidos");
+    const orderRef = requestId ? orders.child("req_" + orderHash(requestId.toLowerCase())) : orders.push();
     const now = new Date().toISOString();
     const code = `US-${now.slice(2,10).replace(/-/g,"")}-${orderRef.key.slice(-4).toUpperCase()}`;
-    let profile = {};
-    if (uid) {
-        const snap = await db.ref(`users/${uid}`).once("value");
-        if (snap.exists()) profile = snap.val() || {};
-    }
     const status = "received";
-    const order = {
-        code,
+    const data = {
         uid,
-        name: cleanOrderText(body.name || profile.nome || profile.nombre, 80),
-        phone: cleanOrderText(body.phone || profile.telefone, 30),
-        status,
-        createdAt: now,
-        updatedAt: now,
+        name: cleanOrderText(body.name, 80),
+        phone: cleanOrderText(body.phone, 30),
         fulfillment: body.fulfillment === "pickup" ? "pickup" : "delivery",
         scheduledAt: cleanOrderText(body.scheduledAt, 40),
         subtotal: cleanOrderMoney(body.subtotal),
@@ -114,16 +115,53 @@ async function handleOrderCreate(req, res) {
         references: cleanOrderText(body.references, 180),
         payment: cleanOrderText(body.payment, 80),
         route: body.route && typeof body.route === "object" ? {
-            distanceKm: Number(body.route.distanceKm || 0),
-            durationMinutes: Number(body.route.durationMinutes || 0)
+            distanceKm: cleanOrderMoney(body.route.distanceKm),
+            durationMinutes: cleanOrderMoney(body.route.durationMinutes)
         } : null,
-        items,
+        items
+    };
+    const requestHash = requestId ? orderHash(JSON.stringify(data)) : "";
+    let profile = {};
+    if (uid && (!data.name || !data.phone)) {
+        const snap = await db.ref(`users/${uid}`).once("value");
+        if (snap.exists()) profile = snap.val() || {};
+    }
+    const order = {
+        ...data,
+        name: data.name || cleanOrderText(profile.nome || profile.nombre, 80),
+        phone: data.phone || cleanOrderText(profile.telefone, 30),
+        code, status, createdAt: now, updatedAt: now,
+        ...(requestId ? { requestHash } : {}),
         history: { received: { at: now, label: ORDER_STATUS.received.label } }
     };
 
-    await orderRef.set(order);
-    if (uid) await db.ref(`users/${uid}/ultimo_pedido`).set({ id:orderRef.key, code, status, updatedAt:now });
-    return res.status(201).json({ success:true, order:publicOrder(orderRef.key, order) });
+    let saved = order, created = true;
+    if (requestId) {
+        // The order is its own deduplication record; nothing is reserved in a second write.
+        const result = await orderRef.transaction(current => current == null ? order : undefined, undefined, false);
+        saved = result.snapshot.val();
+        created = result.committed;
+        if (!saved || saved.requestHash !== requestHash) {
+            return res.status(409).json({ error:"Este intento ya corresponde a otro pedido." });
+        }
+    } else {
+        // Keep compatibility with already-open checkouts until they reload.
+        await orderRef.set(order);
+    }
+
+    if (uid) {
+        try {
+            const pointer = db.ref(`users/${uid}/ultimo_pedido`);
+            const updatedAt = saved.updatedAt || saved.createdAt;
+            await pointer.transaction(current => {
+                if (current?.updatedAt && current.updatedAt >= updatedAt) return undefined;
+                return { id:orderRef.key, code:saved.code, status:saved.status, updatedAt };
+            }, undefined, false);
+        } catch (error) {
+            console.warn("Order saved; latest order pointer could not be updated.", error?.code || "");
+        }
+    }
+    return res.status(created ? 201 : 200).json({ success:true, order:publicOrder(orderRef.key, saved) });
 }
 
 async function handleCustomersGet(req, res) {
