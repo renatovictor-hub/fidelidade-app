@@ -220,6 +220,56 @@
     return rows.join('\n');
   }
 
+  const attemptKey='uaiso_checkout_attempt_v1';
+  let lastAttempt=null;
+
+  function readStoredAttempt(){
+    for(const key of ['localStorage','sessionStorage']){
+      try{
+        const value=JSON.parse(window[key].getItem(attemptKey)||'null');
+        if(value&&/^[a-f0-9]{32}$/.test(value.id))return value;
+      }catch(_){}
+    }
+    return null;
+  }
+
+  const hex=buffer=>Array.from(new Uint8Array(buffer),byte=>byte.toString(16).padStart(2,'0')).join('');
+  async function getAttempt(items, extraQty) {
+    // Use cart identity (not contact details) so retrying after a reload keeps the key.
+    const cartIdentity=JSON.stringify([items.map(item=>[item.line?.lineId||null,item.name,item.qty,item.unitPrice,item.details]),extraQty]);
+    const fingerprint=globalThis.crypto.subtle
+      ? hex(await globalThis.crypto.subtle.digest('SHA-256',new TextEncoder().encode(cartIdentity)))
+      : cartIdentity;
+    const reuseOrCreate=()=>{
+      const stored=readStoredAttempt();
+      const old=[lastAttempt,stored].find(attempt=>attempt?.fingerprint===fingerprint);
+      if(old)return old.id;
+      const id=hex(globalThis.crypto.getRandomValues(new Uint8Array(16)));
+      lastAttempt={fingerprint,id};
+      if(globalThis.crypto.subtle){
+        for(const key of ['localStorage','sessionStorage']){
+          try{window[key].setItem(attemptKey,JSON.stringify(lastAttempt));}catch(_){}
+        }
+      }
+      return id;
+    };
+    return window.navigator?.locks
+      ? window.navigator.locks.request(attemptKey,reuseOrCreate)
+      : reuseOrCreate();
+  }
+
+  function showReceipt(order, whatsappUrl) {
+    const receipt=document.getElementById('orderReceipt');
+    if(!receipt)return;
+    document.getElementById('orderReceiptText').textContent=`Pedido ${order.code} registrado. Continúa por WhatsApp para confirmarlo con Uai Sô.`;
+    const link=document.getElementById('orderReceiptWhatsApp');
+    if(whatsappUrl){link.href=whatsappUrl;link.hidden=false;}else link.hidden=true;
+    receipt.hidden=false;
+    receipt.classList.add('show');
+  }
+
+  function closeWhatsApp(popup) {try{popup?.close();}catch(_){}}
+
   window.submitOrder=async function(){
     if(sending)return;
     const form=document.getElementById('checkoutForm');
@@ -232,9 +282,11 @@
     if(payment==='cash'&&change>0&&change<total){if(typeof checkoutError==='function')checkoutError(`El cambio debe ser para una cantidad igual o mayor a ${MXN.format(total)}.`);return;}
     const btn=form.querySelector('button[type="submit"]'),old=btn?.textContent||'CONFIRMAR POR WHATSAPP';
     sending=true;if(btn){btn.disabled=true;btn.textContent='CREANDO PEDIDO...';}
-    const waWindow=window.open('about:blank','_blank');
+    let waWindow=null,confirmedOrder=null;
+    try{waWindow=window.open('about:blank','_blank');if(waWindow)waWindow.opener=null;}catch(_){}
     try{
       const items=cartItems().map(x=>({name:x.p.name,qty:x.qty,unitPrice:Number(x.line.unitPrice)||0,details:whatsappDetails(x.line),line:x.line}));
+      if(!items.length)throw new Error('Tu carrito está vacío.');
       if(upsellCocaQty>0)items.push({name:'Coca-Cola 600 ml',qty:upsellCocaQty,unitPrice:COCA_PRICE,details:'',line:null});
       const address=document.getElementById('deliveryAddress')?.value.trim()||'',baseReferences=document.getElementById('deliveryReference')?.value.trim()||'',scheduledAt=scheduled?(document.getElementById('scheduledAt')?.value||''):'';
       const isResidential=!!document.getElementById('residentialDelivery')?.checked,needsQr=isResidential&&!!document.getElementById('residentialQr')?.checked,residentialInstructions=isResidential?(document.getElementById('residentialInstructions')?.value.trim()||''):'';
@@ -244,20 +296,36 @@
       if(residentialInstructions)accessParts.push(`Acceso: ${residentialInstructions}`);
       const references=[baseReferences,...accessParts].filter(Boolean).join(' · ');
       const payload={action:'order_create',uid:getUid(),name,phone,items:items.map(({line,...rest})=>rest),fulfillment,scheduledAt,subtotal,deliveryFee:fee,total,address,references,payment:labelPayment(payment,change),route:deliveryQuote?{distanceKm:deliveryQuote.distanceKm,durationMinutes:deliveryQuote.durationMinutes}:null};
+      payload.requestId=await getAttempt(items,upsellCocaQty);
       const r=await fetch('/api/cliente',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}),data=await r.json().catch(()=>({}));
-      if(!r.ok)throw new Error(data.error||'No pudimos registrar el pedido.');
+      if(!r.ok||!data.success||!data.order?.id||!data.order?.code)throw new Error(data.error||'No pudimos verificar el pedido. Reintenta sin cambiar el carrito.');
+      confirmedOrder=data.order;
       const order=data.order||{},lines=items.map(i=>`• ${i.qty}x ${i.name} — ${MXN.format(i.unitPrice*i.qty)}${i.details?`\n${i.details}`:''}`),mapLink=deliveryLocation?`https://www.google.com/maps?q=${deliveryLocation.latitude},${deliveryLocation.longitude}`:`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`,routeDetails=deliveryQuote?`\nRuta: ${deliveryQuote.distanceKm.toFixed(1)} km${quoteExtrasText(deliveryQuote)} · Total envío ${MXN.format(fee)}`:'',residentialText=isResidential?`\nResidencial: Sí${needsQr?' · Requiere QR':''}${residentialInstructions?`\nInstrucciones de acceso: ${residentialInstructions}`:''}`:'',deliveryText=fulfillment==='delivery'?`ENVÍO\nDirección: ${address}\nGoogle Maps: ${mapLink}${routeDetails}${residentialText}\nReferencias: ${baseReferences||'Sin referencias'}`:'RECOGER EN UAI SÔ',when=scheduled?formatScheduled(scheduledAt):'Lo antes posible';
       const text=`Hola! Pedido ${order.code||''}\n\n${lines.join('\n\n')}\n\nSubtotal: ${MXN.format(subtotal)}\n${fulfillment==='delivery'?`Envío: ${MXN.format(fee)}\n`:''}TOTAL: ${MXN.format(total)}\n\n${deliveryText}\nHorario: ${when}\nPago: ${labelPayment(payment,change)}\n\nCliente: ${name}\nTeléfono: ${phone}`;
-      localStorage.setItem('uaiso_checkout_profile',JSON.stringify({name,phone}));
-      if(typeof showToast==='function')showToast(`Pedido ${order.code||''} creado`);
-      try{cart=[];}catch(_){}
-      upsellCocaQty=0;renderUpsell();
-      localStorage.setItem('uaiso_video_cart','[]');
-      if(typeof renderCartBadge==='function')renderCartBadge();
-      if(waWindow)waWindow.location.href='https://api.whatsapp.com/send?phone=5219986023759&text='+encodeURIComponent(text);else location.href='https://api.whatsapp.com/send?phone=5219986023759&text='+encodeURIComponent(text);
+      const whatsappUrl='https://api.whatsapp.com/send?phone=5219986023759&text='+encodeURIComponent(text);
+      showReceipt(order,whatsappUrl);
+      cart=[];
+      upsellCocaQty=0;
+      try{localStorage.setItem('uaiso_checkout_profile',JSON.stringify({name,phone}));}catch(_){}
+      try{localStorage.setItem('uaiso_video_cart','[]');}catch(_){}
+      try{renderUpsell();renderCartBadge();}catch(_){}
+      if(typeof showToast==='function')showToast(`Pedido ${order.code} creado`);
+      try{
+        if(waWindow&&!waWindow.closed)waWindow.location.href=whatsappUrl;
+        else location.href=whatsappUrl;
+      }catch(_){closeWhatsApp(waWindow);}
     }catch(e){
-      if(waWindow)waWindow.close();
-      if(typeof checkoutError==='function')checkoutError(e.message||'No pudimos crear el pedido.');
+      closeWhatsApp(waWindow);
+      if(confirmedOrder) {
+        cart=[];
+        upsellCocaQty=0;
+        try{localStorage.setItem('uaiso_video_cart','[]');}catch(_){}
+        try{renderUpsell();renderCartBadge();}catch(_){}
+        showReceipt(confirmedOrder,null);
+        if(typeof checkoutError==='function')checkoutError(`Pedido ${confirmedOrder.code} registrado. No pudimos abrir WhatsApp; contacta a Uai Sô con ese código.`);
+      }else if(typeof checkoutError==='function'){
+        checkoutError(e.message||'No pudimos verificar el pedido. Reintenta sin cambiar el carrito.');
+      }
     }finally{sending=false;if(btn){btn.disabled=false;btn.textContent=old;}}
   };
 })();
