@@ -49,9 +49,7 @@
       <button data-find="Promoción"><span>🔔</span>Ofertas / Push</button>
       <div class="ux-divider"></div>
       <button data-id="ordersAdmin"><span>🧾</span>Pedidos</button>
-      <button data-id="ordersAdmin"><span>🛵</span>Entregas</button>
       <button data-soft="Menú"><span>🍽️</span>Menú</button>
-      <button data-find="envío"><span>⚙</span>Configurar envío</button>
       <div class="ux-divider"></div>
       <button data-soft="Reportes"><span>▤</span>Reportes</button>
       <button data-soft="Ajustes"><span>⚙</span>Ajustes</button>
@@ -86,7 +84,7 @@
     const company=document.querySelector('#uxSidebar .ux-company-top b');if(company)company.textContent=cfg.name||name;
     const welcome=document.querySelector('#uxOverview .ux-welcome h2');if(welcome)welcome.textContent='Visión general de '+name;
     document.querySelectorAll('#uxSidebar .ux-module.delivery').forEach(el=>el.style.display=cfg.modules?.delivery===true?'':'none');
-    document.querySelectorAll('#uxSidebar button[data-id="ordersAdmin"],#uxSidebar button[data-find="envío"]').forEach(el=>el.style.display=cfg.modules?.delivery===true?'':'none');
+    document.querySelectorAll('#uxSidebar button[data-id="ordersAdmin"]').forEach(el=>el.style.display=cfg.modules?.delivery===true?'':'none');
     const badge=document.querySelector('#uxTopbar .ux-top-badge');
     if(badge)badge.textContent=cfg.modules?.delivery===true?'Fidelidad + Delivery':'Fidelidad';
   }
