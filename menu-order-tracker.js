@@ -168,11 +168,11 @@
   injectResidentialFields();
 
   function injectUpsell(){
-    if(document.getElementById('checkoutUpsell'))return;
-    const summary=document.getElementById('checkoutSummary');
+    if(document.getElementById('cartUpsell'))return;
+    const summary=$('cartGeneralModifiers');
     if(!summary)return;
     const box=document.createElement('div');
-    box.id='checkoutUpsell';
+    box.id='cartUpsell';
     box.className='checkout-step';
     box.innerHTML=`<h3>¿Algo más para tu pedido?</h3><div class="flavor-row"><div><b id="upsellDrinkName"></b><small id="upsellDrinkPrice"></small></div><div class="mini-qty"><button id="upsellCocaMinus" type="button" aria-label="Quitar Coca-Cola">−</button><b id="upsellCocaQty">0</b><button id="upsellCocaPlus" type="button" aria-label="Agregar Coca-Cola">+</button></div></div>`;
     summary.insertAdjacentElement('beforebegin',box);
@@ -183,13 +183,12 @@
   function changeUpsellCoca(delta){
     if(!upsellDrink)return;
     upsellCocaQty=Math.max(0,Math.min(20,upsellCocaQty+delta));
-    renderUpsell();
-    updateCheckout();
+    renderCart();
   }
   function renderUpsell(){
-    const box=$('checkoutUpsell');
+    const box=$('cartUpsell');
     if(!box)return;
-    box.classList.toggle('hidden',!upsellDrink);
+    box.hidden=!upsellDrink||!cartItems().length;
     if(!upsellDrink)return;
     $('upsellDrinkName').textContent=upsellDrink.name;
     $('upsellDrinkPrice').textContent=MXN.format(upsellDrink.price)+' c/u';
@@ -212,7 +211,7 @@
   }
   function injectVipCheckout(){
     if(document.getElementById('checkoutVipBenefits'))return;
-    const target=document.getElementById('checkoutUpsell')||document.getElementById('checkoutSummary');
+    const target=$('checkoutSummary');
     if(!target)return;
     const box=document.createElement('div');
     box.id='checkoutVipBenefits';box.className='checkout-step hidden';
@@ -260,6 +259,10 @@
 
   const nativeOpenCheckout=window.openCheckout;
   window.openCheckout=function(){
+    if(!generalSelection().valid){
+      promptForCartAddons();
+      return;
+    }
     selectedVipBenefit=null;selectedVipRequestId='';localStorage.removeItem('vip_benefit_request_id');
     return nativeOpenCheckout()?.then(()=>{if(checkoutIdentity)loadCheckoutVipBenefits();});
   };
@@ -267,11 +270,10 @@
   const nativeUpdateCheckout=window.updateCheckout;
   window.updateCheckout=function(){
     nativeUpdateCheckout();
-    renderGeneralModifiers($('checkoutGeneralModifiers'),true);
-    const delivery=selectedValue('fulfillment')==='delivery',base=cartItems().reduce((n,x)=>n+(Number(x.line.unitPrice)||0)*x.qty,0),subtotal=base+(upsellCocaQty*(upsellDrink?.price||0))+generalSelection(true).total,fee=deliveryFee(),preview=vipPreview(subtotal,delivery?fee:0),feeText=delivery?(deliveryQuote?MXN.format(preview.fee):'Por calcular'):'Sin costo';
+    const delivery=selectedValue('fulfillment')==='delivery',base=cartItems().reduce((n,x)=>n+(Number(x.line.unitPrice)||0)*x.qty,0),subtotal=base+(upsellCocaQty*(upsellDrink?.price||0))+generalSelection().total,fee=deliveryFee(),preview=vipPreview(subtotal,delivery?fee:0),feeText=delivery?(deliveryQuote?MXN.format(preview.fee):'Por calcular'):'Sin costo';
     if(selectedVipBenefit?.type==='free_delivery'&&!delivery){selectedVipBenefit=null;selectedVipRequestId='';localStorage.removeItem('vip_benefit_request_id');renderCheckoutVipBenefits()}
     const summary=document.getElementById('checkoutSummary');
-    if(summary)summary.innerHTML=`<div class="summary-line"><span>Subtotal</span><strong>${MXN.format(subtotal)}</strong></div>${upsellCocaQty?`<div class="summary-line"><span>${esc(upsellDrink?.name)} × ${upsellCocaQty}</span><strong>${MXN.format(upsellCocaQty*(upsellDrink?.price||0))}</strong></div>`:''}${selectedVipBenefit?`<div class="summary-line"><span>👑 ${selectedVipBenefit.title}</span><strong>${selectedVipBenefit.type==='free_delivery'?'Aplicado':('-'+MXN.format(preview.discount))}</strong></div>`:''}<div class="summary-line"><span>${delivery?'Envío':'Retiro'}</span><strong>${feeText}</strong></div><div class="summary-line final"><span>Total</span><strong>${MXN.format(preview.total)}</strong></div>`;
+    if(summary)summary.innerHTML=`<div class="summary-line"><span>Subtotal</span><strong>${MXN.format(subtotal)}</strong></div>${selectedVipBenefit?`<div class="summary-line"><span>👑 ${selectedVipBenefit.title}</span><strong>${selectedVipBenefit.type==='free_delivery'?'Aplicado':('-'+MXN.format(preview.discount))}</strong></div>`:''}<div class="summary-line"><span>${delivery?'Envío':'Retiro'}</span><strong>${feeText}</strong></div><div class="summary-line final"><span>Total</span><strong>${MXN.format(preview.total)}</strong></div>`;
   };
 
   function normalizeDetailState(){
@@ -446,9 +448,9 @@
     return blocks;
   }
 
-  function generalSelection(includeUpsell){
+  function generalSelection(){
     const looseItems=cartItems().filter(({p})=>!p.groups);
-    if(includeUpsell&&upsellDrink&&upsellCocaQty>0)looseItems.push({p:upsellDrink,qty:upsellCocaQty});
+    if(upsellDrink&&upsellCocaQty>0)looseItems.push({p:upsellDrink,qty:upsellCocaQty});
     const groups=looseItems.length?generalGroups.map(group=>{
       const count=looseItems.reduce((sum,{p,qty})=>
         sum+(!group.freeCategories?.length||group.freeCategories.includes(p.categoryKey)?qty:0),0);
@@ -476,9 +478,14 @@
     localStorage.setItem(generalStorage,JSON.stringify(generalCounts));
   }
 
-  function renderGeneralModifiers(target,checkout){
-    if(!target)return;
-    const {groups,options}=generalSelection(checkout);
+  function promptForCartAddons(){
+    showToast('Completa la selección de adicionales en tu carrito.');
+    $('cartGeneralModifiers').scrollIntoView({block:'nearest'});
+    $('cartGeneralModifiers').querySelector('button:not(:disabled)')?.focus({preventScroll:true});
+  }
+
+  function renderGeneralModifiers(target){
+    const {groups,options}=generalSelection();
     target.hidden=!groups.length;
     if(!groups.length){target.replaceChildren();return;}
     const current=Object.fromEntries(options.map(option=>[option.id,option.qty]));
@@ -497,7 +504,7 @@
         if(delta>0&&addonLimitReached(group,option,generalCounts))return;
         generalCounts[option.id]=Math.max(0,qty+delta);
         saveGeneralCounts();
-        if(checkout)updateCheckout();else renderCart();
+        renderCart();
         const next=target.querySelector(`[data-general-choice="${key}"]`);
         if(next?.disabled)next.parentElement.querySelector('button:not(:disabled)')?.focus();
         else next?.focus();
@@ -508,10 +515,15 @@
   const nativeRenderCart=window.renderCart;
   window.renderCart=function(){
     nativeRenderCart();
-    if(!cart.length){generalCounts={};saveGeneralCounts();}
-    renderGeneralModifiers($('cartGeneralModifiers'),false);
-    const {total,groups}=generalSelection(false);
-    if(groups.length)$('cartTotal').querySelector('strong').textContent=MXN.format(cartSubtotal()+total);
+    const totalLabel=$('cartTotal').querySelector('strong');
+    if(!totalLabel){
+      upsellCocaQty=0;
+      generalCounts={};
+      saveGeneralCounts();
+    }
+    renderUpsell();
+    renderGeneralModifiers($('cartGeneralModifiers'));
+    if(totalLabel)totalLabel.textContent=MXN.format(cartSubtotal()+upsellCocaQty*(upsellDrink?.price||0)+generalSelection().total);
   };
 
   window.renderDetailOptions=function(){
@@ -631,10 +643,10 @@
     if(!form?.reportValidity())return;
     const name=document.getElementById('customerName')?.value.trim()||'',phone=document.getElementById('customerPhone')?.value.trim()||'',digits=phone.replace(/\D/g,'');
     if(digits.length<10){if(typeof checkoutError==='function')checkoutError('Revisa el número de teléfono.');return;}
-    const general=generalSelection(true);
+    const general=generalSelection();
     if(!general.valid){
-      checkoutError('Completa la selección de complementos generales.');
-      $('checkoutGeneralModifiers')?.scrollIntoView({block:'nearest'});
+      backToCart();
+      promptForCartAddons();
       return;
     }
     const fulfillment=selectedValue('fulfillment'),scheduled=selectedValue('orderTime')==='scheduled',payment=selectedValue('payment'),baseSubtotal=cartItems().reduce((n,x)=>n+(Number(x.line.unitPrice)||0)*x.qty,0),subtotal=baseSubtotal+(upsellCocaQty*(upsellDrink?.price||0))+general.total,fee=deliveryFee(),total=vipPreview(subtotal,fee).total,change=Math.max(0,Number(document.getElementById('cashChange')?.value)||0);

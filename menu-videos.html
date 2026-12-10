@@ -102,7 +102,6 @@
 
         <div class="checkout-step"><h3>Método de pago</h3><div class="choice-grid"><label class="choice-card"><input type="radio" name="payment" value="cash" checked onchange="updateCheckout()"><span>💵 Efectivo</span></label><label class="choice-card"><input type="radio" name="payment" value="transfer" onchange="updateCheckout()"><span>↗ Transferencia</span></label></div><div id="cashField" class="conditional" style="margin-top:10px"><label class="field"><span>¿Cambio para cuánto?</span><input id="cashChange" type="number" min="0" step="1" inputmode="numeric" placeholder="Déjalo vacío si no necesitas cambio"></label></div></div>
 
-        <div id="checkoutGeneralModifiers" class="checkout-step" hidden></div>
         <div id="checkoutSummary" class="checkout-summary"></div><div id="checkoutError" class="checkout-error" role="alert"></div>
         <button class="primary whatsapp" type="submit">CONFIRMAR POR WHATSAPP</button>
       </form>
@@ -550,7 +549,7 @@ async function initTenantMenu(){
 }
 initTenantMenu();
 </script>
-<script src="/menu-order-tracker.js?v=20261209-checkout-profile"></script>
+<script src="/menu-order-tracker.js?v=20261209-cart-addons"></script>
 <script src="/tenant-runtime.js?v=20261005-1"></script>
 </body>
 </html>
