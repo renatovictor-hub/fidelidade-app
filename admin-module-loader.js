@@ -8,7 +8,7 @@
     ['/niveles-vip-admin.js?v=20261002-consolidation1','nivelesVipAdminScript'],
     ['/reviews-admin.js?v=20260927-reorg1','reviewsAdminScript'],
     ['/reviews-dashboard-v2.js?v=20260928-4','reviewsDashboardV2Script'],
-    ['/pedidos-admin.js?v=20261210-unified-orders','pedidosAdminScript'],
+    ['/pedidos-admin.js?v=20261210-orders-board','pedidosAdminScript'],
     ['/dashboard-ux-v2.js?v=20261210-unified-orders','dashboardUxV2Script'],
     ['/dashboard-navigation-v3.js?v=20261210-unified-orders','dashboardNavigationV3Script'],
     ['/dashboard-overview-v4.js?v=20260927-crm2','dashboardOverviewV4Script'],
