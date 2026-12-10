@@ -1,7 +1,7 @@
 import { getFirebaseAdmin } from "../lib/server/firebase.js";
 import crypto from "crypto";
 import { requireAdmin, isValidSession as isAdminSession } from "../lib/server/admin-auth.js";
-import { requireClient, setClientSession } from "../lib/server/client-auth.js";
+import { readClientSession, requireClient, setClientSession } from "../lib/server/client-auth.js";
 import { enviarNotificacao } from "../lib/server/onesignal.js";
 import { getRestaurantConfig } from "../lib/server/restaurant-config.js";
 import { getPublicCompanyConfig } from "../lib/server/tenant-config.js";
@@ -455,18 +455,60 @@ async function addressFromDeliveryLocation({latitude, longitude}, apiKey) {
     }
 }
 
+function normalizeDeliveryAddress(raw) {
+    if (!raw || !["street", "supermanzana", "manzana", "exterior"].every(key=>typeof raw[key] === "string")) return null;
+    const street = cleanOrderText(raw.street, 150);
+    const supermanzana = cleanOrderText(raw?.supermanzana, 20);
+    const manzana = cleanOrderText(raw?.manzana, 20);
+    const exterior = cleanOrderText(raw?.exterior, 20);
+    if (street.length < 3 || !supermanzana || !manzana || !exterior) return null;
+    return {street, supermanzana, manzana, exterior};
+}
+
+function fullDeliveryAddress({street, supermanzana, manzana, exterior}) {
+    const [line, ...locality] = street.split(",");
+    return [line, `SM ${supermanzana}`, `Mz ${manzana}`, `Lote / Núm. ${exterior}`, ...locality.map(part=>part.trim())].filter(Boolean).join(", ");
+}
+
+async function handleCheckoutProfile(req, res) {
+    const session = readClientSession(req);
+    if (!/^user_\d+$/.test(session?.uid || "") || session.tenant !== tenantFromRequest(req)) {
+        return res.status(401).json({error:"Inicia sesión para continuar con tu pedido."});
+    }
+    const snapshot = await requestDb(req).ref(`users/${session.uid}`).once("value");
+    if (!snapshot.exists()) return res.status(401).json({error:"Inicia sesión para continuar con tu pedido."});
+    const profile = snapshot.val();
+    const stored = profile.delivery_address;
+    const fields = normalizeDeliveryAddress(stored?.fields);
+    const destination = fields ? {
+        fields,
+        location:destinationWaypoint(stored.location)?.location?.latLng || null,
+        insidePlaza:stored.insidePlaza === true, residential:stored.residential === true,
+        needsQr:stored.needsQr === true,
+        references:cleanOrderText(stored.references, 140),
+        access:cleanOrderText(stored.access, 220)
+    } : null;
+    return res.status(200).json({uid:session.uid, name:cleanOrderText(profile.nome || profile.nombre, 80),
+        phone:cleanOrderText(profile.telefone || profile.phone, 30), destination});
+}
+
 async function secureDeliveryQuote(body, db, company){
     const { settings } = await loadDeliverySettings(db, company);
     if (!normalizeDeliverySettings(settings)) {
         throw Object.assign(new Error("Este restaurante todavía no configuró sus tarifas de envío."), { status: 503 });
     }
-    const raw = body.deliveryDestination || {};
+    const submitted = body.deliveryDestination || {};
+    const fields = normalizeDeliveryAddress(submitted.fields);
+    if (submitted.fields != null && !fields) {
+        throw Object.assign(new Error("Completa la calle, la supermanzana, la manzana y el lote o número exterior."), {status:400});
+    }
+    const raw = fields ? {...submitted, placeId:null, address:fullDeliveryAddress(fields)} : submitted;
     const destination = destinationWaypoint(raw, settings.addressSuffix);
     if (!destination) throw Object.assign(new Error("Indica una ubicación o dirección válida."), { status: 400 });
     const apiKey = String(process.env.GOOGLE_ROUTES_API_KEY || "").trim();
     if (!apiKey) throw Object.assign(new Error("El cálculo automático de envío no está disponible en este momento."), { status: 503 });
     const hasZoneSurcharges = settings.zones.some(zone => zone.fee > 0);
-    let address = cleanOrderText(raw.address, 220);
+    let address = cleanOrderText(raw.address, 240);
     if (address.length < 8 && destination.location) {
         address = await addressFromDeliveryLocation(destination.location.latLng, apiKey);
         if (address.length < 8 && hasZoneSurcharges) {
@@ -683,6 +725,15 @@ async function handleOrderCreate(req, res, company) {
         const snap = await db.ref(`users/${uid}`).once("value");
         if (snap.exists()) profile = snap.val() || {};
     }
+    if (!uid || !Object.keys(profile).length) return res.status(401).json({error:"Inicia sesión para continuar con tu pedido."});
+    const savedName = cleanOrderText(profile.nome || profile.nombre, 80);
+    const savedPhone = cleanOrderText(profile.telefone || profile.phone, 30);
+    const name = savedName || cleanOrderText(body.name, 80);
+    const hasSavedPhone = savedPhone.replace(/\D/g, "").length >= 10;
+    const phone = hasSavedPhone ? savedPhone : cleanOrderText(body.phone, 30);
+    if (!name || phone.replace(/\D/g, "").length < 10) {
+        return res.status(400).json({error:"Completa tu nombre y un teléfono válido."});
+    }
     const status = "received";
     const subtotal = Math.round(items.reduce((sum,item)=>sum+(item.unitPrice*item.qty),general.modifierTotal)*100)/100;
     const fulfillment = body.fulfillment === "pickup" ? "pickup" : "delivery";
@@ -702,8 +753,8 @@ async function handleOrderCreate(req, res, company) {
     const order = {
         code,
         uid,
-        name: cleanOrderText(body.name || profile.nome || profile.nombre, 80),
-        phone: cleanOrderText(body.phone || profile.telefone, 30),
+        name,
+        phone,
         status,
         createdAt: now,
         updatedAt: now,
@@ -720,8 +771,8 @@ async function handleOrderCreate(req, res, company) {
             value: Number(vipRequest.benefit_value || 0),
             code: vipRequest.code || ""
         } : null,
-        address: secureRoute?.address || cleanOrderText(body.address, 260),
-        references: cleanOrderText(body.references, 180),
+        address: fulfillment === "delivery" ? (secureRoute?.address || cleanOrderText(body.address, 260)) : "",
+        references: fulfillment === "delivery" ? cleanOrderText(body.references, 180) : "",
         payment: cleanOrderText(body.payment, 80),
         route: secureRoute ? {
             distanceKm: secureRoute.distanceKm,
@@ -735,8 +786,21 @@ async function handleOrderCreate(req, res, company) {
         history: { received: { at: now, label: ORDER_STATUS.received.label } }
     };
 
-    await orderRef.set(order);
-    if (uid) await db.ref(`users/${uid}/ultimo_pedido`).set({ id:orderRef.key, code, status, updatedAt:now });
+    const changes = {
+        [`pedidos/${orderRef.key}`]:order,
+        [`users/${uid}/ultimo_pedido`]:{id:orderRef.key, code, status, updatedAt:now}
+    };
+    const fields = secureRoute && normalizeDeliveryAddress(body.deliveryDestination?.fields);
+    if (fields && (body.saveDeliveryAddress === true || !normalizeDeliveryAddress(profile.delivery_address?.fields))) {
+        const details = body.deliveryDetails || {};
+        changes[`users/${uid}/delivery_address`] = {fields,
+            location:destinationWaypoint({...body.deliveryDestination, placeId:null})?.location?.latLng || null,
+            insidePlaza:body.insidePlaza === true, residential:body.residential === true,
+            needsQr:body.residential === true && details.needsQr === true,
+            references:cleanOrderText(details.references, 140),
+            access:body.residential === true ? cleanOrderText(details.access, 220) : ""};
+    }
+    await db.ref().update(changes);
     return res.status(201).json({ success:true, order:publicOrder(orderRef.key, order) });
 }
 
@@ -1048,6 +1112,8 @@ export default async function handler(req, res) {
             return res.status(200).json({success:true,uid,nome:user.nome||user.nombre||"",telefone:user.telefone||"",nascimento:savedBirth});
         }catch(error){return res.status(500).json({error:"No se pudo restaurar la sesión",details:error.message})}
     }
+
+    if (req.method === "GET" && req.query?.action === "checkout_profile") return handleCheckoutProfile(req, res);
 
     const deliveryAction = req.method === "GET" ? req.query?.action : req.method === "POST" ? req.body?.action : "";
     if (["delivery_settings", "delivery_address", "delivery_quote", "place_autocomplete", "order_create"].includes(deliveryAction)) {
