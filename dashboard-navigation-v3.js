@@ -5,8 +5,8 @@
   style.textContent=`
     body.ux3 #uxOverview,body.ux3 .main-container,body.ux3 #ordersAdmin{display:none!important}
     body.ux3[data-ux-view="resumen"] #uxOverview{display:block!important}
-    body.ux3[data-ux-view="pedidos"] #ordersAdmin,body.ux3[data-ux-view="entregas"] #ordersAdmin{display:block!important}
-    body.ux3:not([data-ux-view="resumen"]):not([data-ux-view="pedidos"]):not([data-ux-view="entregas"]) .main-container{display:grid!important;grid-template-columns:1fr!important}
+    body.ux3[data-ux-view="pedidos"] #ordersAdmin{display:block!important}
+    body.ux3:not([data-ux-view="resumen"]):not([data-ux-view="pedidos"]) .main-container{display:grid!important;grid-template-columns:1fr!important}
     body.ux3 .main-container>aside,body.ux3 .main-container>main{display:contents!important}
     body.ux3 .main-container .card{display:none!important}
     body.ux3 .main-container .card[data-ux-group].ux-show{display:block!important;max-width:980px;width:100%;margin-left:auto!important;margin-right:auto!important}
@@ -16,7 +16,7 @@
     #uxEmptyView h2{margin:0 0 8px;color:var(--tenant-primary,#6a0dad);font-size:20px}#uxEmptyView p{margin:0;color:#817789;font-size:13px;line-height:1.5}
     @media(max-width:780px){
       body.ux3{padding-bottom:86px!important}
-      body.ux3:not([data-ux-view="resumen"]):not([data-ux-view="pedidos"]):not([data-ux-view="entregas"]) .main-container{display:block!important}
+      body.ux3:not([data-ux-view="resumen"]):not([data-ux-view="pedidos"]) .main-container{display:block!important}
       body.ux3 .main-container .card[data-ux-group].ux-show{margin:0 0 12px!important;padding:16px!important;border-radius:15px!important}
       #uxMobileNav{position:fixed;z-index:9985;left:8px;right:8px;bottom:8px;height:64px;border:1px solid #e9e0ed;border-radius:19px;background:rgba(255,255,255,.97);backdrop-filter:blur(14px);box-shadow:0 10px 35px rgba(46,18,58,.16);display:grid;grid-template-columns:repeat(4,1fr);padding:5px}
       #uxMobileNav button{border:0!important;background:transparent!important;color:#817789!important;padding:3px!important;font-size:9px!important;font-weight:800!important;display:grid;place-items:center;gap:1px;border-radius:13px!important}
@@ -28,7 +28,7 @@
   document.head.appendChild(style);
   document.body.classList.add('ux3');
 
-  const TITLES={resumen:['Dashboard general','Clientes, fidelidad, campañas y pedidos en un solo lugar.'],clientes:['Clientes','Base de clientes y actividad.'],fidelidad:['Fidelidad','Registra compras, canjea beneficios y administra el programa.'],recompensas:['Recompensas','Crea y administra beneficios para tus clientes.'],ofertas:['Ofertas / Push','Campañas, promociones y notificaciones.'],pedidos:['Pedidos','Gestiona los pedidos activos y su progreso.'],menu:['Menú','Productos, categorías, precios y disponibilidad.'],entregas:['Entregas','Seguimiento operativo de pedidos para entrega.'],envio:['Configurar envío','Reglas, zonas y tarifas de entrega.'],reportes:['Reportes','Indicadores y rendimiento del negocio.'],ajustes:['Ajustes','Configuración de la empresa y sus módulos.']};
+  const TITLES={resumen:['Dashboard general','Clientes, fidelidad, campañas y pedidos en un solo lugar.'],clientes:['Clientes','Base de clientes y actividad.'],fidelidad:['Fidelidad','Registra compras, canjea beneficios y administra el programa.'],recompensas:['Recompensas','Crea y administra beneficios para tus clientes.'],ofertas:['Ofertas / Push','Campañas, promociones y notificaciones.'],pedidos:['Pedidos','Sigue pedidos para entrega o retiro, desde la cocina hasta la entrega.'],menu:['Menú','Productos, categorías, precios y disponibilidad.'],reportes:['Reportes','Indicadores y rendimiento del negocio.'],ajustes:['Ajustes','Configuración de la empresa y sus módulos.']};
 
   const GROUPS={
     clientes:['base de clientes','opiniones de clientes'],
@@ -57,7 +57,7 @@
 
   function setActiveNav(view){
     document.querySelectorAll('#uxSidebar .ux-nav button').forEach(b=>b.classList.remove('active'));
-    const map={resumen:'Resumen',clientes:'Clientes',fidelidad:'Fidelidad',recompensas:'Recompensas',ofertas:'Ofertas / Push',pedidos:'Pedidos',menu:'Menú',entregas:'Entregas',envio:'Configurar envío',reportes:'Reportes',ajustes:'Ajustes'};
+    const map={resumen:'Resumen',clientes:'Clientes',fidelidad:'Fidelidad',recompensas:'Recompensas',ofertas:'Ofertas / Push',pedidos:'Pedidos',menu:'Menú',reportes:'Reportes',ajustes:'Ajustes'};
     [...document.querySelectorAll('#uxSidebar .ux-nav button')].find(b=>norm(b.textContent)===norm(map[view]))?.classList.add('active');
     mobile.querySelectorAll('button[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===view));
   }
@@ -69,7 +69,7 @@
     document.querySelectorAll('.main-container .card').forEach(c=>c.classList.toggle('ux-show',c.dataset.uxGroup===view));
     const title=TITLES[view]||[view,''];
     const h=document.querySelector('#uxTopbar .ux-title h1'),p=document.querySelector('#uxTopbar .ux-title p');if(h)h.textContent=title[0];if(p)p.textContent=title[1];
-    const supported=['resumen','pedidos','entregas'];
+    const supported=['resumen','pedidos'];
     const hasCards=[...document.querySelectorAll('.main-container .card')].some(c=>c.classList.contains('ux-show'));
     if(!supported.includes(view)&&!hasCards){empty.classList.add('show');empty.innerHTML=`<h2>${title[0]}</h2><p>Este módulo todavía no tiene una pantalla propia. La estructura ya está preparada para recibirlo sin mezclarlo con las demás funciones.</p>`}else empty.classList.remove('show');
     setActiveNav(view);window.scrollTo({top:0,behavior:'auto'});document.body.classList.remove('ux-drawer');
@@ -77,18 +77,20 @@
 
   function inferView(btn){
     const txt=norm(btn.textContent);
-    if(txt.includes('resumen'))return'resumen';if(txt.includes('clientes'))return'clientes';if(txt.includes('fidelidad'))return'fidelidad';if(txt.includes('recompensas'))return'recompensas';if(txt.includes('ofertas'))return'ofertas';if(txt.includes('pedidos'))return'pedidos';if(txt==='menu'||txt==='menú'||txt.includes('menu'))return'menu';if(txt.includes('entregas'))return'entregas';if(txt.includes('configurar envio'))return'envio';if(txt.includes('reportes'))return'reportes';if(txt.includes('ajustes'))return'ajustes';return null;
+    if(txt.includes('resumen'))return'resumen';if(txt.includes('clientes'))return'clientes';if(txt.includes('fidelidad'))return'fidelidad';if(txt.includes('recompensas'))return'recompensas';if(txt.includes('ofertas'))return'ofertas';if(txt.includes('pedidos'))return'pedidos';if(txt==='menu'||txt==='menú'||txt.includes('menu'))return'menu';if(txt.includes('reportes'))return'reportes';if(txt.includes('ajustes'))return'ajustes';return null;
   }
 
   const sidebar=document.getElementById('uxSidebar');
   if(sidebar)sidebar.addEventListener('click',e=>{const b=e.target.closest('.ux-nav button');if(!b)return;const v=inferView(b);if(v){e.stopImmediatePropagation();e.preventDefault();show(v)}},true);
   mobile.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.more){document.body.classList.add('ux-drawer');return}if(b.dataset.view)show(b.dataset.view)});
 
-  const observer=new MutationObserver(()=>{classify();const current=document.body.dataset.uxView||'resumen';if(current!=='resumen'&&current!=='pedidos'&&current!=='entregas')document.querySelectorAll('.main-container .card').forEach(c=>c.classList.toggle('ux-show',c.dataset.uxGroup===current))});
+  const observer=new MutationObserver(()=>{classify();const current=document.body.dataset.uxView||'resumen';if(current!=='resumen'&&current!=='pedidos')document.querySelectorAll('.main-container .card').forEach(c=>c.classList.toggle('ux-show',c.dataset.uxGroup===current))});
   observer.observe(document.body,{childList:true,subtree:true});
   setTimeout(()=>{let saved='resumen';try{saved=sessionStorage.getItem('uai_admin_view')||'resumen'}catch(_){ }
     if(saved==='qr'){saved='fidelidad';try{sessionStorage.setItem('uai_admin_view','fidelidad')}catch(_){ }}
-    if(['fidelidad','envio','reportes','ajustes'].includes(saved)){
+    if(saved==='entregas')saved='pedidos';
+    if(saved==='envio')saved='ajustes';
+    if(['fidelidad','reportes','ajustes'].includes(saved)){
       const virtualSaved=saved;
       show('resumen');
       try{sessionStorage.setItem('uai_admin_view',virtualSaved)}catch(_){ }

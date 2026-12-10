@@ -6,12 +6,10 @@
   style.textContent=`
     .ux-virtual-view{display:none;max-width:1280px;margin:0 auto}
     body[data-ux-view="fidelidad"] #uxQrView,
-    body[data-ux-view="envio"] #uxDeliverySettingsView,
     body[data-ux-view="menu"] #uxMenuView,
     body[data-ux-view="reportes"] #uxReportsView,
     body[data-ux-view="ajustes"] #uxSettingsView{display:block}
     body[data-ux-view="fidelidad"] #uxEmptyView,
-    body[data-ux-view="envio"] #uxEmptyView,
     body[data-ux-view="menu"] #uxEmptyView,
     body[data-ux-view="reportes"] #uxEmptyView,
     body[data-ux-view="ajustes"] #uxEmptyView{display:none!important}
@@ -19,8 +17,6 @@
     body[data-ux-view="fidelidad"] .main-container,
     body[data-ux-view="fidelidad"] #ordersAdmin,
     body[data-ux-view="fidelidad"] #uxCoreToolbar,
-    body[data-ux-view="envio"] .main-container,
-    body[data-ux-view="envio"] #ordersAdmin,
     body[data-ux-view="menu"] .main-container,
     body[data-ux-view="menu"] #ordersAdmin,
     body[data-ux-view="reportes"] .main-container,
@@ -38,13 +34,6 @@
     .ux-table{display:grid;gap:7px;margin-top:12px}.ux-tr{display:grid;grid-template-columns:1.3fr 1fr .8fr;gap:8px;padding:11px 12px;border:1px solid #eee7f1;border-radius:10px;background:#faf8fb;font-size:13px;align-items:center}.ux-tr b{font-size:13px}
     .ux-chip{display:inline-flex;padding:5px 8px;border-radius:999px;background:color-mix(in srgb,var(--tenant-primary,#6b7280) 10%,white);color:var(--tenant-primary,#6a0dad);font-size:11px;font-weight:900}
     .ux-actions-row{display:flex;gap:7px;flex-wrap:wrap;margin-top:12px}.ux-actions-row button{width:auto!important;min-height:42px;padding:10px 12px!important;font-size:13px!important}
-    .ux-kanban{display:grid;grid-template-columns:repeat(5,minmax(210px,1fr));gap:10px;overflow-x:auto;padding-bottom:4px}
-    .ux-kanban-col{background:#f8f5fa;border:1px solid #eee7f1;border-radius:14px;min-height:240px;padding:9px}
-    .ux-kanban-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;font-size:13px;font-weight:900;color:#49364f}.ux-kanban-count{background:#fff;border:1px solid #e8dfec;border-radius:999px;padding:3px 6px;color:var(--tenant-primary,#6a0dad)}
-    .ux-kanban-list{display:grid;gap:8px}.ux-kanban-list .order-admin{margin:0!important;padding:10px!important;border-left-width:4px!important}.ux-kanban-list .order-items,.ux-kanban-list .order-delivery{display:none}.ux-kanban-list .order-meta{font-size:12px}.ux-kanban-list .order-actions button{min-width:0!important;font-size:12px!important;padding:9px!important}
-    .ux-order-summary{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:0 0 12px}
-    .ux-order-summary div{background:#fff;border:1px solid #ebe4ee;border-radius:12px;padding:10px}.ux-order-summary small{display:block;font-size:11px;color:#625768;font-weight:700}.ux-order-summary b{font-size:18px;color:#5d148f}
-    .ux-delivery-note{background:#fff8e5;border:1px solid #f0dfaa;border-radius:11px;padding:11px;font-size:13px;color:#66520a;margin-top:10px}
     .ux-report-bars{height:190px;display:flex;align-items:flex-end;gap:10px;padding:15px 8px 6px;border-bottom:1px solid #eee7f1;margin-top:8px}.ux-report-bars i{flex:1;background:linear-gradient(var(--tenant-accent,#9ca3af),var(--tenant-primary,#6b7280));border-radius:8px 8px 2px 2px;min-width:18px}.ux-report-days{display:grid;grid-template-columns:repeat(7,1fr);font-size:10px;text-align:center;color:#625768;margin-top:5px}
     .ux-settings-list{display:grid;gap:8px;margin-top:12px}
     #uxSettingsReviewsHost{margin-top:12px}
@@ -77,8 +66,8 @@
     .ux-fid-rule{padding:12px;border:1px solid #eee7f1;border-radius:12px;background:#faf8fb;margin-top:12px}
     .ux-fid-rule b{display:block;font-size:14px}.ux-fid-rule small{display:block;font-size:12px;color:#665b6b;margin-top:4px}
     .ux-fid-history{display:grid;gap:8px;margin-top:12px;max-height:520px;overflow:auto}.ux-fid-history .historico-item{margin:0}
-    @media(max-width:1000px){.ux-span-8,.ux-span-7,.ux-span-6,.ux-span-5,.ux-span-4{grid-column:span 12}.ux-mini-kpis{grid-template-columns:repeat(2,1fr)}.ux-order-summary{grid-template-columns:repeat(2,1fr)}}
-    @media(max-width:780px){.ux-section-grid{display:block}.ux-panel{margin-bottom:9px;padding:13px;border-radius:14px}.ux-mini-kpis{grid-template-columns:1fr 1fr}.ux-kanban{grid-template-columns:repeat(5,82vw)}.ux-order-summary{grid-template-columns:1fr 1fr}.ux-tr{grid-template-columns:1fr}.ux-report-bars{height:140px}.ux-fid-tabs{grid-template-columns:1fr 1fr}.ux-fid-config-host{grid-template-columns:1fr}}
+    @media(max-width:1000px){.ux-span-8,.ux-span-7,.ux-span-6,.ux-span-5,.ux-span-4{grid-column:span 12}.ux-mini-kpis{grid-template-columns:repeat(2,1fr)}}
+    @media(max-width:780px){.ux-section-grid{display:block}.ux-panel{margin-bottom:9px;padding:13px;border-radius:14px}.ux-mini-kpis{grid-template-columns:1fr 1fr}.ux-tr{grid-template-columns:1fr}.ux-report-bars{height:140px}.ux-fid-tabs{grid-template-columns:1fr 1fr}.ux-fid-config-host{grid-template-columns:1fr}}
   `;
   document.head.appendChild(style);
 
@@ -86,7 +75,7 @@
   const nav=sidebar?.querySelector('.ux-nav');
 
   function norm(s){return String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim()}
-  const TITLES={fidelidad:['Fidelidad','Registra compras, canjea beneficios y administra el programa.'],menu:['Menú','Productos, categorías, precios y disponibilidad.'],envio:['Configurar envío','Tarifas, recargos y reglas de entrega.'],reportes:['Reportes','Indicadores de clientes, fidelidad y pedidos.'],ajustes:['Ajustes','Empresa, módulos y configuración general.']};
+  const TITLES={fidelidad:['Fidelidad','Registra compras, canjea beneficios y administra el programa.'],menu:['Menú','Productos, categorías, precios y disponibilidad.'],reportes:['Reportes','Indicadores de clientes, fidelidad y pedidos.'],ajustes:['Ajustes','Empresa, módulos y configuración general.']};
 
   function setTitle(view){
     const t=TITLES[view];if(!t)return;
@@ -95,7 +84,7 @@
   }
   function setActive(view){
     document.querySelectorAll('#uxSidebar .ux-nav button').forEach(b=>b.classList.remove('active'));
-    const map={fidelidad:'Fidelidad',menu:'Menú',envio:'Configurar envío',reportes:'Reportes',ajustes:'Ajustes'};
+    const map={fidelidad:'Fidelidad',menu:'Menú',reportes:'Reportes',ajustes:'Ajustes'};
     [...document.querySelectorAll('#uxSidebar .ux-nav button')].find(b=>norm(b.textContent)===norm(map[view]))?.classList.add('active');
   }
   function showVirtual(view){
@@ -113,9 +102,6 @@
   const anchor=document.querySelector('.main-container')||document.body.lastElementChild;
   const qr=document.createElement('section');qr.id='uxQrView';qr.className='ux-virtual-view';qr.innerHTML="\n<div class=\"ux-fid-tabs\" id=\"uxFidTabs\">\n  <button type=\"button\" data-fid-tab=\"register\" class=\"active\">Registrar compra</button>\n  <button type=\"button\" data-fid-tab=\"redeem\">Canjear recompensa</button>\n  <button type=\"button\" data-fid-tab=\"history\">Movimientos</button>\n  <button type=\"button\" data-fid-tab=\"missions\">Misiones</button>\n  <button type=\"button\" data-fid-tab=\"automations\">Automatizaciones</button>\n  <button type=\"button\" data-fid-tab=\"results\">Resultados</button>\n  <button type=\"button\" data-fid-tab=\"vip\">Niveles VIP</button>\n  <button type=\"button\" data-fid-tab=\"config\">Configuración</button>\n</div>\n<div class=\"ux-fid-pane active\" data-fid-pane=\"register\">\n  <div class=\"ux-section-grid\">\n    <div class=\"ux-panel ux-span-12\">\n      <h2>Registrar compra</h2>\n      <p>Identifica al cliente por teléfono, ID o QR y suma sus puntos.</p>\n      <div class=\"ux-caja-search\">\n        <input id=\"uxCajaLookup\" placeholder=\"Teléfono o ID del cliente\">\n        <button class=\"btn-secondary\" id=\"uxCajaScanner\">📷 QR</button>\n        <button class=\"btn-primary\" id=\"uxCajaBuscar\">BUSCAR</button>\n      </div>\n      <div class=\"ux-caja-client\" id=\"uxCajaClient\">\n        <div class=\"ux-caja-client-head\">\n          <div><h3 id=\"uxCajaName\">Cliente</h3><p id=\"uxCajaMeta\">—</p></div>\n          <div class=\"ux-caja-points\"><span id=\"uxCajaPoints\">0</span> pts</div>\n        </div>\n        <div class=\"ux-caja-purchase\">\n          <div><label>Valor de la compra (MXN)</label><input id=\"uxCajaPurchase\" type=\"number\" min=\"1\" step=\"0.01\" placeholder=\"Ej. 350\"></div>\n          <button class=\"btn-primary\" id=\"uxCajaConfirm\">REGISTRAR COMPRA</button>\n        </div>\n        <div class=\"ux-caja-preview\" id=\"uxCajaPreview\">Ingresa el valor de la compra.</div>\n        <div class=\"ux-fid-rule\"><b>Regla actual</b><small>MX$10 de compra = 1 punto. Los Puntos Bonus pueden multiplicar este valor según la configuración.</small></div>\n        <div id=\"uxCajaVipBenefits\" class=\"ux-caja-vip\"><div class=\"ux-crm-empty\">Beneficios VIP aparecerán aquí al identificar al cliente.</div></div>\n        <div class=\"ux-caja-actions\">\n          <button class=\"btn-secondary\" id=\"uxCajaRewards\">🎁 Canjear recompensa</button>\n          <button class=\"btn-secondary\" id=\"uxCajaHistory\">🧾 Ver movimientos</button>\n        </div>\n      </div>\n    </div>\n  </div>\n</div>\n<div class=\"ux-fid-pane\" data-fid-pane=\"redeem\">\n  <div class=\"ux-section-grid\">\n    <div class=\"ux-panel ux-span-12\">\n      <h2>Canjear recompensa</h2>\n      <p id=\"uxRedeemIntro\">Selecciona primero un cliente en Registrar compra.</p>\n      <div class=\"ux-caja-rewards\" id=\"uxCajaRewardsList\"><div class=\"ux-crm-empty\">Selecciona un cliente para ver las recompensas disponibles.</div></div>\n    </div>\n    <div class=\"ux-panel ux-span-12\" id=\"uxVipRequestsPanel\">\n      <div id=\"uxVipRequestsHost\"></div>\n    </div>\n  </div>\n</div>\n<div class=\"ux-fid-pane\" data-fid-pane=\"history\">\n  <div class=\"ux-panel\">\n    <h2>Movimientos</h2>\n    <p id=\"uxFidHistoryIntro\">Consulta compras, puntos acreditados y canjes del cliente seleccionado.</p>\n    <div class=\"ux-actions-row\"><button class=\"btn-secondary\" id=\"uxFidHistoryRefresh\">ACTUALIZAR</button></div>\n    <div class=\"ux-fid-history\" id=\"uxFidHistoryList\"><div class=\"ux-crm-empty\">Selecciona un cliente en Registrar compra.</div></div>\n  </div>\n</div>\n<div class=\"ux-fid-pane\" data-fid-pane=\"missions\"><div id=\"uxFidMissionsHost\"></div></div>\n<div class=\"ux-fid-pane\" data-fid-pane=\"automations\"><div id=\"uxFidAutomationsHost\"></div></div>\n<div class=\"ux-fid-pane\" data-fid-pane=\"results\"><div id=\"uxFidResultsHost\"></div></div>\n<div class=\"ux-fid-pane\" data-fid-pane=\"vip\">\n  <div class=\"ux-panel\">\n    <h2>Niveles VIP</h2>\n    <p>Configura los puntos necesarios para cada nivel y los beneficios que cada cliente puede canjear.</p>\n    <div class=\"ux-fid-config-host\" id=\"uxFidelityVipHost\"></div>\n  </div>\n</div>\n<div class=\"ux-fid-pane\" data-fid-pane=\"config\">\n  <div class=\"ux-panel\">\n    <h2>Configuración de fidelidad</h2>\n    <p>Ajustes que no necesitas modificar durante la operación diaria.</p>\n    <div class=\"ux-fid-rule\"><b>Regla base de puntos</b><small>Actualmente: MX$10 = 1 punto. Los multiplicadores de Puntos Bonus se aplican sobre esta base.</small></div>\n    <div class=\"ux-fid-config-host\" id=\"uxFidelityConfigHost\"></div>\n  </div>\n</div>";
   anchor.parentNode.insertBefore(qr,anchor);
-
-  const envio=document.createElement('section');envio.id='uxDeliverySettingsView';envio.className='ux-virtual-view';
-  anchor.parentNode.insertBefore(envio,anchor);
 
   const reports=document.createElement('section');reports.id='uxReportsView';reports.className='ux-virtual-view';reports.innerHTML=`
     <div class="ux-section-grid">
@@ -135,65 +121,17 @@
 
       <div class="ux-panel ux-span-12"><h2>Diagnóstico de instalación</h2><p>Verifica que esta instalación tenga su infraestructura propia antes de entregar el sistema al restaurante.</p><div id="uxInstallStatus" class="ux-settings-list"><div class="ux-setting"><div><b>Comprobando configuración…</b><small>Firebase, OneSignal, Google y sesiones</small></div><span class="ux-toggle">...</span></div></div></div>
       <div class="ux-panel ux-span-12"><h2>Seguridad y operación</h2><p>Elementos que deben activarse antes del lanzamiento comercial.</p><div class="ux-settings-list"><div class="ux-setting"><div><b>Contraseña del dashboard</b><small>Protegida por sesión administrativa</small></div><span class="ux-toggle">Protegida</span></div><div class="ux-setting"><div><b>Producción</b><small>No modificada por estos cambios</small></div><span class="ux-toggle">Protegida</span></div><div class="ux-setting"><div><b>Logs</b><small>Diagnóstico disponible</small></div><span class="ux-toggle">Activo</span></div></div></div>
+      <details class="ux-panel ux-span-12" id="uxDeliverySettings" hidden><summary style="cursor:pointer;font-weight:800">Configuración de envío</summary><div id="uxDeliverySettingsView" style="margin-top:12px"></div></details>
       <div class="ux-panel ux-span-12"><h2>Opiniones y Google Reviews</h2><p>Configuración de solicitudes de reseña.</p><div id="uxSettingsReviewsHost"></div></div>
     </div>`;
   anchor.parentNode.insertBefore(settings,anchor);
 
-  let orders=null;
-  function ensureOrders(){
-    orders=document.getElementById('ordersAdmin');
-    return orders;
-  }
-
-  function getStatus(card){
-    const t=norm(card.querySelector('.order-status')?.textContent||'');
-    if(t.includes('enviado'))return'received';if(t.includes('acept'))return'accepted';if(t.includes('prepar'))return'preparing';if(t.includes('repartidor'))return'waiting';if(t.includes('salio')||t.includes('salió'))return'out';if(t.includes('entregado'))return'delivered';if(t.includes('cancel'))return'cancelled';return'other';
-  }
-  let lastOrderSignature='';
-  let lastOrderView='';
-  function buildKanban(force=false){
-    if(!ensureOrders())return;
-    const source=orders.querySelector('#ordersAdminList');
-    if(!source)return;
-    let board=document.getElementById('uxKanbanBoard');
-    if(!board){board=document.createElement('div');board.id='uxKanbanBoard';orders.querySelector('.orders-card')?.prepend(board)}
-    const cards=[...source.querySelectorAll('.order-admin')];
-    const view=document.body.dataset.uxView||'';
-    const signature=cards.map(card=>(card.dataset.id||'')+':'+getStatus(card)).join('|');
-    if(!force && signature===lastOrderSignature && view===lastOrderView)return;
-    lastOrderSignature=signature;lastOrderView=view;
-    const defs=[['received','Enviado'],['accepted','Aceptado'],['preparing','Preparación'],['waiting','Repartidor'],['out','En ruta']];
-    board.innerHTML='<div class="ux-order-summary">'+defs.map(([k,l])=>'<div><small>'+l+'</small><b data-sum="'+k+'">0</b></div>').join('')+'</div><div class="ux-kanban">'+defs.map(([k,l])=>'<section class="ux-kanban-col"><div class="ux-kanban-head"><span>'+l+'</span><span class="ux-kanban-count" data-count="'+k+'">0</span></div><div class="ux-kanban-list" data-col="'+k+'"></div></section>').join('')+'</div>';
-    cards.forEach(card=>{
-      const s=getStatus(card),col=board.querySelector('[data-col="'+s+'"]');
-      if(!col)return;
-      const clone=card.cloneNode(true);clone.classList.add('ux-kanban-clone');
-      clone.querySelectorAll('button[data-status]').forEach(btn=>{
-        btn.onclick=()=>{
-          const original=source.querySelector('.order-admin[data-id="'+CSS.escape(card.dataset.id||'')+'"] button[data-status="'+btn.dataset.status+'"]');
-          original?.click();
-        };
-      });
-      col.appendChild(clone);
-    });
-    defs.forEach(([k])=>{
-      const n=board.querySelectorAll('[data-col="'+k+'"] .order-admin').length;
-      const a=board.querySelector('[data-count="'+k+'"]'),b=board.querySelector('[data-sum="'+k+'"]');
-      if(a)a.textContent=n;if(b)b.textContent=n;
-    });
-    source.style.display='none';
-  }
-  function configureOrdersView(force=false){
-    if(!ensureOrders())return;
-    const view=document.body.dataset.uxView;
-    const title=orders.querySelector('.orders-head h3');
-    if(view==='pedidos'||view==='entregas'){
-      if(title)title.textContent=view==='pedidos'?'🧾 Pedidos':'🛵 Entregas';
-      buildKanban(force);
-      const cols=document.querySelectorAll('#uxKanbanBoard .ux-kanban-col');
-      cols.forEach((col,i)=>{col.style.opacity=view==='entregas'&&i<2?'.55':'1'});
+  const deliverySettings=settings.querySelector('#uxDeliverySettings');
+  deliverySettings.addEventListener('toggle',()=>{
+    if(deliverySettings.open&&!deliverySettings.hidden){
+      window.restaurantDeliveryAdmin?.mount(deliverySettings.querySelector('#uxDeliverySettingsView'));
     }
-  }
+  });
 
   function numText(id){const t=document.getElementById(id)?.textContent||'';const m=t.replace(/\./g,'').match(/\d+/);return m?m[0]:'—'}
   function moveSettingsCards(){
@@ -215,11 +153,12 @@
       [['uxModuleLoyalty',loyalty],['uxModuleDelivery',delivery],['uxSettingsModuleDelivery',delivery]].forEach(([id,on])=>{
         const el=document.getElementById(id);if(!el)return;el.textContent=on?'Activo':'No contratado';el.classList.toggle('off',!on);
       });
-      document.querySelectorAll('#uxSidebar .ux-nav button').forEach(btn=>{
+      deliverySettings.hidden=!delivery;
+      document.querySelectorAll('#uxSidebar .ux-nav button, #uxMobileNav button[data-view="pedidos"]').forEach(btn=>{
         const t=norm(btn.textContent);
         if(!delivery&&(t.includes('pedido')||t.includes('entrega')||t.includes('menu')||t.includes('menú')||t.includes('envio')))btn.style.display='none';
       });
-      if(!delivery&&['pedidos','entregas','menu','envio'].includes(document.body.dataset.uxView||''))showVirtual('fidelidad');
+      if(!delivery&&['pedidos','menu'].includes(document.body.dataset.uxView||''))showVirtual('fidelidad');
       return d;
     }catch(_){return null}
   }
@@ -268,7 +207,6 @@
   }
 
   function syncAll(){
-    if(document.body.dataset.uxView==='envio')window.restaurantDeliveryAdmin?.mount(envio);
     moveSettingsCards();loadDeploymentConfig();
     if(document.body.dataset.uxView==='ajustes'){
       loadRestaurantContact();loadInstallationStatus();
@@ -283,7 +221,6 @@
     const current=document.getElementById('clienteNome')?.textContent?.trim()||'—';
     const points=numText('clientePuntos');
     [['uxRepClients',clients],['uxRepRewards',rewards],['uxRepOffers',offers],['uxRepActive',active]].forEach(([id,v])=>{const el=document.getElementById(id);if(el)el.textContent=String(v)});
-    configureOrdersView();
   }
 
 
@@ -503,7 +440,6 @@
     let view=null;
     if(txt==='fidelidad'||txt==='programa de fidelidad')view='fidelidad';
     else if(txt==='menu'||txt==='menú')view='menu';
-    else if(txt==='configurar envio')view='envio';
     else if(txt==='reportes')view='reportes';
     else if(txt==='ajustes')view='ajustes';
     if(view){e.preventDefault();e.stopImmediatePropagation();showVirtual(view)}
@@ -512,15 +448,11 @@
   const attr=new MutationObserver(()=>{
     const v=document.body.dataset.uxView;
     if(v==='menu')setTimeout(syncAll,0);
-    if(v==='pedidos'||v==='entregas'){
-      lastOrderView='';
-      setTimeout(()=>configureOrdersView(true),30);
-    }
   });
   attr.observe(document.body,{attributes:true,attributeFilter:['data-ux-view']});
   setInterval(syncAll,2000);
   setTimeout(syncAll,250);
   setTimeout(loadFidelityBaseRule,320);
   setTimeout(mountFidelityConfig,260);
-  setTimeout(()=>{let saved='';try{saved=sessionStorage.getItem('uai_admin_view')||''}catch(_){ }if(['fidelidad','menu','envio','reportes','ajustes'].includes(saved)){showVirtual(saved);if(saved==='fidelidad'){let tab='register';try{tab=sessionStorage.getItem('uai_fidelity_tab')||'register'}catch(_){}showFidTab(tab)}}},180);
+  setTimeout(()=>{let saved='';try{saved=sessionStorage.getItem('uai_admin_view')||''}catch(_){ }if(['fidelidad','menu','reportes','ajustes'].includes(saved)){showVirtual(saved);if(saved==='fidelidad'){let tab='register';try{tab=sessionStorage.getItem('uai_fidelity_tab')||'register'}catch(_){}showFidTab(tab)}}},180);
 })();
