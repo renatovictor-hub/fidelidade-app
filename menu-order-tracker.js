@@ -11,7 +11,7 @@
   const originalSubmit=window.submitOrder;
   if(typeof originalSubmit!=='function')return;
   let sending=false;
-  let upsellCocaQty=0;
+  let upsellCocaQty=0, upsellDraftQty=0;
   let restaurantWhatsApp='';
   let restaurantConfig=null;
   let checkoutVipBenefits=[],selectedVipBenefit=null,selectedVipRequestId='';
@@ -79,7 +79,10 @@
       if(activeCategory!=='TODOS'&&!PRODUCTS.some(p=>p.category===activeCategory))activeCategory='TODOS';
       const coca=product('coca-600');
       upsellDrink=coca&&!coca.modifierGroups?.some(group=>group.min>0)?coca:null;
-      if(!upsellDrink)upsellCocaQty=0;
+      if(!upsellDrink){
+        upsellCocaQty=0;
+        if($('upsellWrap')?.classList.contains('open'))dismissUpsell();
+      }
       const previousCount=cart.length;
       cart=cart.filter(line=>{
         const item=product(line.productId);
@@ -107,7 +110,7 @@
       if(cart.length<previousCount)showToast('Quitamos artículos que ya no están disponibles.');
       if(typeof renderCatalog==='function')renderCatalog();
       if(typeof renderFeed==='function')renderFeed();
-      renderUpsell();
+      if($('upsellWrap')?.classList.contains('open'))renderUpsell();
       if($('cartWrap')?.classList.contains('open'))renderCart();
       if($('checkoutWrap')?.classList.contains('open'))updateCheckout();
     }catch(e){console.warn('Menu catalog sync',e)}
@@ -167,35 +170,44 @@
   }
   injectResidentialFields();
 
-  function injectUpsell(){
-    if(document.getElementById('cartUpsell'))return;
-    const summary=$('cartGeneralModifiers');
-    if(!summary)return;
-    const box=document.createElement('div');
-    box.id='cartUpsell';
-    box.className='checkout-step';
-    box.innerHTML=`<h3>¿Algo más para tu pedido?</h3><div class="flavor-row"><div><b id="upsellDrinkName"></b><small id="upsellDrinkPrice"></small></div><div class="mini-qty"><button id="upsellCocaMinus" type="button" aria-label="Quitar Coca-Cola">−</button><b id="upsellCocaQty">0</b><button id="upsellCocaPlus" type="button" aria-label="Agregar Coca-Cola">+</button></div></div>`;
-    summary.insertAdjacentElement('beforebegin',box);
-    document.getElementById('upsellCocaMinus').onclick=()=>changeUpsellCoca(-1);
-    document.getElementById('upsellCocaPlus').onclick=()=>changeUpsellCoca(1);
-    renderUpsell();
-  }
   function changeUpsellCoca(delta){
     if(!upsellDrink)return;
-    upsellCocaQty=Math.max(0,Math.min(20,upsellCocaQty+delta));
-    renderCart();
+    upsellDraftQty=Math.max(0,Math.min(20,upsellDraftQty+delta));
+    renderUpsell();
   }
   function renderUpsell(){
-    const box=$('cartUpsell');
-    if(!box)return;
-    box.hidden=!upsellDrink||!cartItems().length;
     if(!upsellDrink)return;
+    const photo=$('upsellDrinkPhoto');
+    const isUaiSo=(qs.get('company')||'uai-so')==='uai-so';
+    const src=upsellDrink.thumb||upsellDrink.image||(isUaiSo?'/media/coca-cola-600-thumb.jpg':'');
+    if(src!==photo.getAttribute('src')){
+      photo.hidden=true;
+      $('upsellPhotoFallback').hidden=false;
+      if(src)photo.setAttribute('src',src);
+      else photo.removeAttribute('src');
+    }
     $('upsellDrinkName').textContent=upsellDrink.name;
     $('upsellDrinkPrice').textContent=MXN.format(upsellDrink.price)+' c/u';
-    $('upsellCocaQty').textContent=upsellCocaQty;
-    $('upsellCocaMinus').disabled=upsellCocaQty<=0;
+    $('upsellCocaQty').textContent=upsellDraftQty;
+    $('upsellCocaMinus').disabled=upsellDraftQty===0;
+    $('upsellCocaPlus').disabled=upsellDraftQty===20;
+    $('upsellContinue').textContent=upsellDraftQty?'Agregar al carrito':'No, gracias';
   }
-  injectUpsell();
+  $('upsellDrinkPhoto').onload=()=>{
+    $('upsellDrinkPhoto').hidden=false;
+    $('upsellPhotoFallback').hidden=true;
+  };
+  $('upsellDrinkPhoto').onerror=()=>{
+    $('upsellDrinkPhoto').hidden=true;
+    $('upsellPhotoFallback').hidden=false;
+  };
+  $('upsellCocaMinus').onclick=()=>changeUpsellCoca(-1);
+  $('upsellCocaPlus').onclick=()=>changeUpsellCoca(1);
+  window.dismissUpsell=function(){
+    $('upsellWrap').classList.remove('open');
+    openCart();
+    $('sendOrder').focus();
+  };
 
   function vipAutomaticBenefit(b){
     return b&&b.available&&['free_delivery','percent_discount','fixed_discount'].includes(String(b.type||''));
@@ -258,13 +270,32 @@
   injectVipCheckout();
 
   const nativeOpenCheckout=window.openCheckout;
+  function proceedToCheckout(){
+    selectedVipBenefit=null;selectedVipRequestId='';localStorage.removeItem('vip_benefit_request_id');
+    return nativeOpenCheckout()?.then(()=>{if(checkoutIdentity)loadCheckoutVipBenefits();});
+  }
   window.openCheckout=function(){
     if(!generalSelection().valid){
       promptForCartAddons();
       return;
     }
-    selectedVipBenefit=null;selectedVipRequestId='';localStorage.removeItem('vip_benefit_request_id');
-    return nativeOpenCheckout()?.then(()=>{if(checkoutIdentity)loadCheckoutVipBenefits();});
+    if(!upsellDrink)return proceedToCheckout();
+    upsellDraftQty=upsellCocaQty;
+    renderUpsell();
+    closeCart();
+    $('upsellWrap').classList.add('open');
+    $('upsellBack').focus();
+  };
+  $('upsellContinue').onclick=()=>{
+    if(!$('upsellWrap').classList.contains('open'))return;
+    upsellCocaQty=upsellDrink?upsellDraftQty:0;
+    if(!generalSelection().valid){
+      dismissUpsell();
+      promptForCartAddons();
+      return;
+    }
+    $('upsellWrap').classList.remove('open');
+    proceedToCheckout();
   };
 
   const nativeUpdateCheckout=window.updateCheckout;
@@ -521,7 +552,9 @@
       generalCounts={};
       saveGeneralCounts();
     }
-    renderUpsell();
+    const selection=$('cartUpsellSelection');
+    selection.hidden=!upsellCocaQty||!upsellDrink;
+    selection.textContent=selection.hidden?'':`${upsellCocaQty} × ${upsellDrink.name} · ${MXN.format(upsellCocaQty*upsellDrink.price)}`;
     renderGeneralModifiers($('cartGeneralModifiers'));
     if(totalLabel)totalLabel.textContent=MXN.format(cartSubtotal()+upsellCocaQty*(upsellDrink?.price||0)+generalSelection().total);
   };
@@ -678,7 +711,7 @@
       if(typeof showToast==='function')showToast(`Pedido ${order.code||''} creado`);
       try{cart=[];}catch(_){}
       generalCounts={};saveGeneralCounts();
-      upsellCocaQty=0;selectedVipBenefit=null;selectedVipRequestId='';localStorage.removeItem('vip_benefit_request_id');renderUpsell();
+      upsellCocaQty=0;selectedVipBenefit=null;selectedVipRequestId='';localStorage.removeItem('vip_benefit_request_id');
       localStorage.setItem('restaurant_video_cart','[]');
       if(typeof renderCartBadge==='function')renderCartBadge();
       if(waWindow)waWindow.location.href='https://api.whatsapp.com/send?phone='+restaurantWhatsApp+'&text='+encodeURIComponent(text);else location.href='https://api.whatsapp.com/send?phone='+restaurantWhatsApp+'&text='+encodeURIComponent(text);

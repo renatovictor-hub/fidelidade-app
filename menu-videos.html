@@ -22,6 +22,11 @@
 .checkout-step[hidden],.checkout-step [hidden]{display:none!important}
 .delivery-address-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}
 .saved-delivery-address{margin:0 0 8px;overflow-wrap:anywhere}
+.upsell-product{display:flex;align-items:center;gap:10px;min-width:0}
+.upsell-photo{display:grid;place-items:center;width:52px;height:52px;flex:none;border-radius:9px;overflow:hidden;background:#f4edf6}
+.upsell-photo img{width:100%;height:100%;object-fit:contain;background:#fff}
+.upsell-actions{margin-top:14px}
+#cartUpsellSelection[hidden],.upsell-photo [hidden]{display:none}
 </style>
 <script src="/tenant-request-context.js?v=20261013-tenant-menu"></script>
 </head>
@@ -73,8 +78,32 @@
   <div id="cartWrap" class="sheet-wrap" onclick="if(event.target===this)closeCart()">
     <section class="sheet" role="dialog" aria-modal="true" aria-labelledby="cartTitle">
       <div class="handle"></div><div class="sheet-head"><h2 id="cartTitle">Tu pedido</h2><button class="close" type="button" onclick="closeCart()" aria-label="Cerrar">×</button></div>
-      <div id="cartList" class="cart-list"></div><div id="cartGeneralModifiers" class="checkout-step" hidden></div><div id="cartTotal" class="total"></div>
+      <div id="cartList" class="cart-list"></div><p id="cartUpsellSelection" class="sheet-copy" hidden></p><div id="cartGeneralModifiers" class="checkout-step" hidden></div><div id="cartTotal" class="total"></div>
       <button id="sendOrder" class="primary" type="button" onclick="openCheckout()">CONTINUAR</button>
+    </section>
+  </div>
+
+  <div id="upsellWrap" class="sheet-wrap" onclick="if(event.target===this)dismissUpsell()">
+    <section class="sheet" role="dialog" aria-modal="true" aria-labelledby="upsellTitle">
+      <div class="handle"></div>
+      <div class="sheet-head">
+        <button id="upsellBack" class="close" type="button" onclick="dismissUpsell()" aria-label="Volver al carrito">‹</button>
+        <h2 id="upsellTitle">¿Algo más para tu pedido?</h2>
+      </div>
+      <div class="checkout-step">
+        <div class="flavor-row">
+          <div class="upsell-product">
+            <span class="upsell-photo" aria-hidden="true"><span id="upsellPhotoFallback">🥤</span><img id="upsellDrinkPhoto" alt="" hidden></span>
+            <div><b id="upsellDrinkName"></b><small id="upsellDrinkPrice"></small></div>
+          </div>
+          <div class="mini-qty">
+            <button id="upsellCocaMinus" type="button" aria-label="Quitar una bebida">−</button>
+            <b id="upsellCocaQty" aria-live="polite">0</b>
+            <button id="upsellCocaPlus" type="button" aria-label="Agregar una bebida">+</button>
+          </div>
+        </div>
+      </div>
+      <div class="upsell-actions"><button id="upsellContinue" class="primary" type="button">No, gracias</button></div>
     </section>
   </div>
 
@@ -465,7 +494,7 @@ function backToApp(){
   if(company)q.set('company',company);
   location.href='/app-v11-next.html'+(q.toString()?'?'+q.toString():'')+'#home';
 }
-document.addEventListener('keydown',event=>{if(event.key!=='Escape')return;if($('videoWrap').classList.contains('open'))closeVideo();else if($('detailsWrap').classList.contains('open'))closeDetails();else if($('checkoutWrap').classList.contains('open'))closeCheckout();else if($('cartWrap').classList.contains('open'))closeCart()});
+document.addEventListener('keydown',event=>{if(event.key!=='Escape')return;if($('videoWrap').classList.contains('open'))closeVideo();else if($('detailsWrap').classList.contains('open'))closeDetails();else if($('upsellWrap').classList.contains('open'))dismissUpsell();else if($('checkoutWrap').classList.contains('open'))closeCheckout();else if($('cartWrap').classList.contains('open'))closeCart()});
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState!=='visible')return document.querySelectorAll('video').forEach(v=>v.pause());if(videoProductId)$('popupVideo').play().catch(()=>{});else if(menuView==='explore')document.querySelector(`.dish[data-index="${activeIndex}"] video`)?.play().catch(()=>{})});
 
 async function initTenantMenu(){
@@ -481,7 +510,7 @@ async function initTenantMenu(){
 }
 initTenantMenu();
 </script>
-<script src="/menu-order-tracker.js?v=20261209-address-route"></script>
+<script src="/menu-order-tracker.js?v=20261209-upsell-step"></script>
 <script src="/tenant-runtime.js?v=20261005-1"></script>
 </body>
 </html>
