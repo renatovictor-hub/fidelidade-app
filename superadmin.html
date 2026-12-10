@@ -57,6 +57,10 @@ function bindColors(){[["pc","pcPicker"],["sc","scPicker"]].forEach(([t,p])=>{$(
 async function login(){try{$("loginMsg").textContent="";await api({method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"login",password:$("pwd").value})});$("pwd").value="";await load()}catch(e){$("loginMsg").textContent=e.message}}
 async function logout(){await api({method:"DELETE"}).catch(()=>{});$("app").classList.add("hidden");$("login").classList.remove("hidden")}
 function chip(t,on){return on?'<span class="chip">'+t+'</span>':""}
+function companyLinks(id){
+  const query='?company='+encodeURIComponent(id);
+  return {dashboard:'/admin.html'+query,onboarding:'/onboarding.html'+query,client:'/client-login.html'+query};
+}
 function render(d){
     companiesCache=d.companies||[];
     $("kTotal").textContent=d.summary?.total||0;
@@ -64,11 +68,9 @@ function render(d){
     $("kDraft").textContent=d.summary?.draft||0;
     $("kProv").textContent=d.summary?.provisioning||0;
     $("companies").innerHTML=companiesCache.map(c=>{
-      const dashboard='/admin-preview.html?company='+encodeURIComponent(c.id);
-      const onboarding='/onboarding.html?company='+encodeURIComponent(c.id);
-      const client='/preview-v11.html?company='+encodeURIComponent(c.id);
+      const {dashboard,onboarding,client}=companyLinks(c.id);
       const logo=c.logo?'<img class="company-logo" src="'+esc(c.logo)+'" alt="">':'';
-      return '<article class="company"><div class="company-top"><div class="company-title">'+logo+'<div><h4>'+esc(c.name)+'</h4><div class="meta">'+esc(c.city||"")+(c.country?" · "+esc(c.country):"")+' · '+esc(c.id)+'</div></div></div><span class="chip status '+esc(c.status)+'">'+esc(c.status)+'</span></div><div class="chips">'+chip("Fidelidade",c.modules?.fidelity)+chip("Notificações",c.modules?.notifications)+chip("Delivery",c.modules?.delivery)+chip("Pedidos",c.modules?.orders)+'</div><div class="actions"><a class="btn soft" target="_blank" href="'+dashboard+'">Abrir dashboard</a><a class="btn soft" target="_blank" href="'+onboarding+'">Abrir onboarding</a><a class="btn soft" target="_blank" href="'+client+'">Abrir app cliente</a>'+(c.id!=="uai-so"?'<button class="btn soft" onclick="editCompany(\''+encodeURIComponent(c.id)+'\')">Editar empresa</button><button class="btn soft" onclick="resetAccess(\''+encodeURIComponent(c.id)+'\')">Gerar nova senha</button>':'')+'</div><div id="access-'+esc(c.id)+'" class="feedback"></div></article>';
+      return '<article class="company"><div class="company-top"><div class="company-title">'+logo+'<div><h4>'+esc(c.name)+'</h4><div class="meta">'+esc(c.city||"")+(c.country?" · "+esc(c.country):"")+' · '+esc(c.id)+'</div></div></div><span class="chip status '+esc(c.status)+'">'+esc(c.status)+'</span></div><div class="chips">'+chip("Fidelidade",c.modules?.fidelity)+chip("Notificações",c.modules?.notifications)+chip("Delivery",c.modules?.delivery)+chip("Pedidos",c.modules?.orders)+'</div><div class="actions"><a class="btn soft" target="_blank" rel="noopener" href="'+dashboard+'">Abrir dashboard</a><a class="btn soft" target="_blank" rel="noopener" href="'+onboarding+'">Abrir onboarding</a><a class="btn soft" target="_blank" rel="noopener" href="'+client+'">Abrir app cliente</a>'+(c.id!=="uai-so"?'<button class="btn soft" onclick="editCompany(\''+encodeURIComponent(c.id)+'\')">Editar empresa</button><button class="btn soft" onclick="resetAccess(\''+encodeURIComponent(c.id)+'\')">Gerar nova senha</button>':'')+'</div><div id="access-'+esc(c.id)+'" class="feedback"></div></article>';
     }).join("");
   }
 function syncEditColors(){
@@ -144,6 +146,6 @@ async function resetAccess(encoded){
   }catch(e){box.className="feedback err";box.textContent=e.message}
 }
 async function load(){const d=await api();$("login").classList.add("hidden");$("app").classList.remove("hidden");render(d)}
-async function createCompany(){const b=$("createBtn"),m=$("createMsg");b.disabled=true;m.textContent="";try{const d=await api({method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"create_company",name:$("name").value,slug:$("slug").value,whatsapp:$("wa").value,city:$("city").value,country:$("country").value,legalName:$("legalName").value,logo:newLogo,modules:{fidelity:$("fid").checked,notifications:$("notif").checked,delivery:$("del").checked,orders:$("ord").checked},branding:{primary:$("pc").value,secondary:$("sc").value},notes:$("notes").value})});m.className="feedback ok";m.innerHTML='Empresa criada.<br><b>Senha inicial do dashboard:</b> <code>'+esc(d.temporaryPassword||"")+'</code><br><a target="_blank" href="/admin-preview.html?company='+encodeURIComponent(d.company.id)+'">Abrir dashboard</a> · <a target="_blank" href="/onboarding.html?company='+encodeURIComponent(d.company.id)+'">Abrir onboarding</a> · <a target="_blank" href="/preview-v11.html?company='+encodeURIComponent(d.company.id)+'">Abrir app cliente</a>';await load()}catch(e){m.className="feedback err";m.textContent=e.message}finally{b.disabled=false}}
+async function createCompany(){const b=$("createBtn"),m=$("createMsg");b.disabled=true;m.textContent="";try{const d=await api({method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"create_company",name:$("name").value,slug:$("slug").value,whatsapp:$("wa").value,city:$("city").value,country:$("country").value,legalName:$("legalName").value,logo:newLogo,modules:{fidelity:$("fid").checked,notifications:$("notif").checked,delivery:$("del").checked,orders:$("ord").checked},branding:{primary:$("pc").value,secondary:$("sc").value},notes:$("notes").value})});const {dashboard,onboarding,client}=companyLinks(d.company.id);m.className="feedback ok";m.innerHTML='Empresa criada.<br><b>Senha inicial do dashboard:</b> <code>'+esc(d.temporaryPassword||"")+'</code><br><a target="_blank" rel="noopener" href="'+dashboard+'">Abrir dashboard</a> · <a target="_blank" rel="noopener" href="'+onboarding+'">Abrir onboarding</a> · <a target="_blank" rel="noopener" href="'+client+'">Abrir app cliente</a>';await load()}catch(e){m.className="feedback err";m.textContent=e.message}finally{b.disabled=false}}
 bindColors();syncEditColors();load().catch(()=>{});
 </script></body></html>

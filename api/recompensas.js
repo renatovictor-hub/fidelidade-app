@@ -60,7 +60,7 @@ async function resgatarRecompensa(req, res) {
         data: agora
     });
 
-    const push = await enviarNotificacao({
+    const push = await enviarNotificacao({tenant,
         uid,
         telefone: cliente.telefone || "",
         titulo: "🎁 Recompensa canjeada",

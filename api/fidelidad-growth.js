@@ -4,9 +4,11 @@ import { requireClient } from "../lib/server/client-auth.js";
 import { enviarNotificacao } from "../lib/server/onesignal.js";
 import { getRestaurantConfig } from "../lib/server/restaurant-config.js";
 import { tenantDatabase, requireTenant } from "../lib/server/tenant-data.js";
+import { RULE_KEY, SCHEDULE_VERSION, canScheduleDay, runScheduledAutomations, scheduleAvailable, scheduledState } from "../lib/server/automation-schedule.mjs";
 const CFG=getRestaurantConfig();
 
 const admin=getFirebaseAdmin();
+const campaignSchedulingEnabled=tenant=>scheduleAvailable(tenant)&&!!CFG.oneSignalAppId&&!!String(process.env.ONESIGNAL_REST_KEY||process.env.ONESIGNAL_REST_API_KEY||"").trim();
 
 const validUid=uid=>/^user_\d+$/.test(String(uid||""));
 const daysSince=v=>{const t=Date.parse(String(v||""));return Number.isFinite(t)?Math.max(0,Math.floor((Date.now()-t)/86400000)):null};
@@ -90,7 +92,7 @@ function automationMatch(a,s,rewards){
   const type=String(a.tipo||"inactive");
   const threshold=Number(a.valor||30);
   if(type==="inactive") return s.diasSemComprar!=null&&s.diasSemComprar>=threshold;
-  if(type==="new") return (daysSince(s.user.created_at)||999)<=threshold;
+  if(type==="new") return (daysSince(s.user.created_at)??999)<=threshold;
   if(type==="frequent") return s.compras>=threshold;
   if(type==="near_reward"){
     const next=rewards.find(r=>Number(r.pontos||0)>Number(s.user.pontos||0));
@@ -103,6 +105,23 @@ export default async function handler(req,res){
   res.setHeader("Cache-Control","no-store");
   if(req.method==="OPTIONS")return res.status(200).end();
   try{
+    if(req.method==="GET" && req.query?.job==="campaigns"){
+      const secret=String(process.env.CRON_SECRET||"").trim();
+      if(!campaignSchedulingEnabled("uai-so") || req.headers?.authorization!==`Bearer ${secret}`) return res.status(401).json({error:"Cron no autorizado"});
+      const db=tenantDatabase(admin.database(),"uai-so");
+      let data;
+      const result=await runScheduledAutomations(db,{
+        now:new Date(),
+        resolveTargets:async rule=>{
+          data ||= await loadAll(db);
+          return Object.entries(data.users).filter(([uid])=>validUid(uid)).map(([uid,u])=>customerStats(uid,u,data.byUser.get(uid)||[]))
+            .filter(s=>automationMatch(rule,s,data.rewards)&&s.user.push_status?.permission==="granted"&&s.user.push_status?.opted_in===true&&s.user.push_status?.token_present===true)
+            .map(s=>s.user.push_status.subscription_id);
+        },
+        send: input=>enviarNotificacao({...input,tenant:"uai-so",url:CFG.domain+"/"})
+      });
+      return res.status(200).json({success:true,...result});
+    }
     const tenant=await requireTenant(admin,req,res);
     if(!tenant)return;
     const db=tenantDatabase(admin.database(),tenant);
@@ -209,13 +228,13 @@ export default async function handler(req,res){
       const segments=segmentCounts(stats);
       const revenue=money(stats.reduce((s,x)=>s+x.gasto,0));
       const redeemed=stats.reduce((s,x)=>s+x.canjes,0);
-      const automationPreview=all.automations.map(a=>({...a,audiencia:stats.filter(s=>automationMatch(a,s,all.rewards)).length}));
+      const automationPreview=all.automations.map(a=>({...a,schedule_state:scheduledState(a),audiencia:stats.filter(s=>automationMatch(a,s,all.rewards)).length}));
       const requestSnap=await db.ref("vip_benefit_requests").orderByChild("status").equalTo("pending").once("value");
       const benefit_requests=Object.entries(requestSnap.val()||{}).map(([id,x])=>({id,...x}))
         .filter(x=>Date.parse(String(x.expires_at||""))>Date.now())
         .sort((a,b)=>String(b.created_at||"").localeCompare(String(a.created_at||"")));
       return res.status(200).json({
-        success:true,missions:all.missions,automations:automationPreview,benefit_requests,
+        success:true,missions:all.missions,automations:automationPreview,benefit_requests,scheduling_available:campaignSchedulingEnabled(tenant),
         segments,roi:{ventas_fidelidad:revenue,clientes_con_compra:stats.filter(x=>x.compras>0).length,compras:stats.reduce((s,x)=>s+x.compras,0),canjes:redeemed,ticket_medio:stats.reduce((s,x)=>s+x.compras,0)?money(revenue/stats.reduce((s,x)=>s+x.compras,0)):0}
       });
     }
@@ -258,21 +277,46 @@ export default async function handler(req,res){
       }
       if(action==="delete_mission"){await db.ref("fidelity_missions/"+String(req.body?.id||"")).remove();return res.status(200).json({success:true})}
       if(action==="save_automation"){
-        const id=String(req.body?.id||"").trim(),ref=id?db.ref("fidelity_automations/"+id):db.ref("fidelity_automations").push();
+        const ref=db.ref("fidelity_automations").push();
         const value={nombre:String(req.body?.nombre||"").trim().slice(0,80),tipo:["inactive","near_reward","new","frequent"].includes(req.body?.tipo)?req.body.tipo:"inactive",valor:Math.max(1,Number(req.body?.valor||30)),titulo:String(req.body?.titulo||"").trim().slice(0,80),mensaje:String(req.body?.mensaje||"").trim().slice(0,180),ativa:req.body?.ativa!==false,created_at:new Date().toISOString()};
-        if(!value.nombre||!value.titulo||!value.mensaje)return res.status(400).json({error:"Completa nombre, título y mensaje"});
+        value.schedule_version=SCHEDULE_VERSION;
+        if(!value.nombre||!value.titulo||!value.mensaje||!Number.isFinite(value.valor))return res.status(400).json({error:"Completa nombre, título y mensaje"});
         await ref.set(value);return res.status(200).json({success:true,id:ref.key});
       }
-      if(action==="delete_automation"){await db.ref("fidelity_automations/"+String(req.body?.id||"")).remove();return res.status(200).json({success:true})}
+      if(["schedule_automation","cancel_automation_schedule","delete_automation"].includes(action)){
+        const id=String(req.body?.id||"").trim();
+        if(!RULE_KEY.test(id))return res.status(400).json({error:"Automatización inválida"});
+        const canManageSchedule=tenant==="uai-so"&&process.env.VERCEL_ENV==="production";
+        if((action==="schedule_automation"&&!campaignSchedulingEnabled(tenant))||(action==="cancel_automation_schedule"&&!canManageSchedule))return res.status(403).json({error:"La programación no está disponible para este restaurante"});
+        const day=req.body?.day;
+        const now=new Date();
+        if(action==="schedule_automation"&&!canScheduleDay(day,now))return res.status(400).json({error:"Selecciona una fecha futura en Cancún"});
+        const ref=db.ref("fidelity_automations/"+id);
+        const tx=await ref.transaction(current=>{
+          if(current==null)return current;
+          if(current.schedule?.status==="running")return;
+          if(action==="delete_automation")return current.schedule?.status==="pending"&&!canManageSchedule?undefined:null;
+          if(current.schedule_version!==SCHEDULE_VERSION || current.ativa===false)return;
+          if(action==="cancel_automation_schedule"){
+            if(current.schedule?.status!=="pending")return;
+            return {...current,schedule:{...current.schedule,status:"cancelled",cancelled_at:now.toISOString()}};
+          }
+          if(scheduledState(current,now)==="pending")return;
+          return {...current,schedule:{day,status:"pending",scheduled_at:now.toISOString()}};
+        });
+        if(!tx.committed||(action!=="delete_automation"&&!tx.snapshot.exists()))return res.status(409).json({error:"La regla no está disponible para esa acción"});
+        return res.status(200).json({success:true});
+      }
       if(action==="run_automation"){
         const id=String(req.body?.id||""),all=await loadAll(db),a=all.automations.find(x=>x.id===id);
         if(!a)return res.status(404).json({error:"Automatización no encontrada"});
+        if(["pending","running"].includes(scheduledState(a)))return res.status(409).json({error:"Cancela la programación antes de ejecutar manualmente"});
         const stats=Object.entries(all.users).filter(([uid])=>validUid(uid)).map(([uid,u])=>customerStats(uid,u,all.byUser.get(uid)||[]));
         const targets=stats.filter(s=>automationMatch(a,s,all.rewards)).slice(0,100);
         let sent=0;
         for(const s of targets){
-          const out=await enviarNotificacao({uid:s.uid,telefone:s.user.telefone||"",titulo:a.titulo,mensagem:a.mensaje,url: CFG.domain+"/"}).catch(()=>null);
-          if(out&&!out.error)sent++;
+          const out=await enviarNotificacao({tenant,uid:s.uid,telefone:s.user.telefone||"",titulo:a.titulo,mensagem:a.mensaje,url: CFG.domain+"/"}).catch(()=>null);
+          if(out&&!out.error&&!out.skipped)sent++;
         }
         await db.ref("fidelity_automation_runs").push().set({automation_id:id,audiencia:targets.length,enviados:sent,data:new Date().toISOString()});
         return res.status(200).json({success:true,audiencia:targets.length,enviados:sent});

@@ -17,8 +17,8 @@
     ['/menu-legacy-media.js?v=1','menuLegacyMediaScript'],
     ['/menu-admin.js?v=5','menuAdminScript'],
     ['/delivery-admin.js?v=1','deliveryAdminScript'],
-    ['/dashboard-final-modules-v7.js?v=20261210-unified-orders','dashboardFinalModulesV7Script'],
-    ['/fidelidad-growth-admin.js?v=20261002-cleanresults1','fidelidadGrowthAdminScript'],
+    ['/dashboard-final-modules-v7.js?v=20261210-audit-fixes','dashboardFinalModulesV7Script'],
+    ['/fidelidad-growth-admin.js?v=20261210-audit-fixes','fidelidadGrowthAdminScript'],
     ['/fidelity-settings-saas.js?v=20261001-viptab1','fidelitySettingsSaasScript'],
     ['/admin-context-help.js?v=20261210-unified-orders','adminContextHelpScript']
   ];

@@ -34,7 +34,7 @@
     .ux-table{display:grid;gap:7px;margin-top:12px}.ux-tr{display:grid;grid-template-columns:1.3fr 1fr .8fr;gap:8px;padding:11px 12px;border:1px solid #eee7f1;border-radius:10px;background:#faf8fb;font-size:13px;align-items:center}.ux-tr b{font-size:13px}
     .ux-chip{display:inline-flex;padding:5px 8px;border-radius:999px;background:color-mix(in srgb,var(--tenant-primary,#6b7280) 10%,white);color:var(--tenant-primary,#6a0dad);font-size:11px;font-weight:900}
     .ux-actions-row{display:flex;gap:7px;flex-wrap:wrap;margin-top:12px}.ux-actions-row button{width:auto!important;min-height:42px;padding:10px 12px!important;font-size:13px!important}
-    .ux-report-bars{height:190px;display:flex;align-items:flex-end;gap:10px;padding:15px 8px 6px;border-bottom:1px solid #eee7f1;margin-top:8px}.ux-report-bars i{flex:1;background:linear-gradient(var(--tenant-accent,#9ca3af),var(--tenant-primary,#6b7280));border-radius:8px 8px 2px 2px;min-width:18px}.ux-report-days{display:grid;grid-template-columns:repeat(7,1fr);font-size:10px;text-align:center;color:#625768;margin-top:5px}
+    .ux-report-bars{min-height:175px;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin:8px 0;padding:0;list-style:none}.ux-report-bars[hidden]{display:none}.ux-report-bars li{display:grid;grid-template-rows:1fr auto auto;gap:4px;text-align:center;min-width:0}.ux-report-bars li>div{position:relative;display:flex;align-items:flex-end;justify-content:center;min-height:100px;border-bottom:1px solid #eee7f1}.ux-report-bars i{position:absolute;width:80%;max-width:52px;background:linear-gradient(var(--tenant-accent,#9ca3af),var(--tenant-primary,#6b7280));border-radius:8px 8px 2px 2px}.ux-report-bars b{font-size:13px}.ux-report-bars time{white-space:nowrap;font-size:11px}
     .ux-settings-list{display:grid;gap:8px;margin-top:12px}
     #uxSettingsReviewsHost{margin-top:12px}
     #uxSettingsReviewsHost>.card{display:block!important;max-width:none!important;margin:0!important;box-shadow:none!important;padding:0!important;border:0!important}
@@ -67,7 +67,7 @@
     .ux-fid-rule b{display:block;font-size:14px}.ux-fid-rule small{display:block;font-size:12px;color:#665b6b;margin-top:4px}
     .ux-fid-history{display:grid;gap:8px;margin-top:12px;max-height:520px;overflow:auto}.ux-fid-history .historico-item{margin:0}
     @media(max-width:1000px){.ux-span-8,.ux-span-7,.ux-span-6,.ux-span-5,.ux-span-4{grid-column:span 12}.ux-mini-kpis{grid-template-columns:repeat(2,1fr)}}
-    @media(max-width:780px){.ux-section-grid{display:block}.ux-panel{margin-bottom:9px;padding:13px;border-radius:14px}.ux-mini-kpis{grid-template-columns:1fr 1fr}.ux-tr{grid-template-columns:1fr}.ux-report-bars{height:140px}.ux-fid-tabs{grid-template-columns:1fr 1fr}.ux-fid-config-host{grid-template-columns:1fr}}
+    @media(max-width:780px){.ux-section-grid{display:block}.ux-panel{margin-bottom:9px;padding:13px;border-radius:14px}.ux-mini-kpis{grid-template-columns:1fr 1fr}.ux-tr{grid-template-columns:1fr}.ux-fid-tabs{grid-template-columns:1fr 1fr}.ux-fid-config-host{grid-template-columns:1fr}}
   `;
   document.head.appendChild(style);
 
@@ -106,10 +106,42 @@
   const reports=document.createElement('section');reports.id='uxReportsView';reports.className='ux-virtual-view';reports.innerHTML=`
     <div class="ux-section-grid">
       <div class="ux-panel ux-span-12"><h2>Visión del negocio</h2><p>Resumen con datos que ya existen en el sistema. Las métricas financieras avanzadas se activarán cuando haya historial consolidado suficiente.</p><div class="ux-mini-kpis"><div class="ux-mini-kpi"><small>Clientes</small><b id="uxRepClients">—</b></div><div class="ux-mini-kpi"><small>Pedidos activos</small><b id="uxRepActive">—</b></div><div class="ux-mini-kpi"><small>Recompensas</small><b id="uxRepRewards">—</b></div><div class="ux-mini-kpi"><small>Ofertas activas</small><b id="uxRepOffers">—</b></div></div></div>
-      <div class="ux-panel ux-span-8"><h2>Actividad semanal</h2><p>Estructura visual preparada para ventas, pedidos y canjes.</p><div class="ux-report-bars"><i style="height:34%"></i><i style="height:48%"></i><i style="height:42%"></i><i style="height:61%"></i><i style="height:54%"></i><i style="height:78%"></i><i style="height:67%"></i></div><div class="ux-report-days"><span>Seg</span><span>Ter</span><span>Qua</span><span>Qui</span><span>Sex</span><span>Sáb</span><span>Dom</span></div></div>
+      <div class="ux-panel ux-span-8"><h2>Actividad semanal</h2><p>Pedidos registrados por día en los últimos 7 días, sin cancelados. Hoy puede estar incompleto (hora de Cancún).</p><div id="uxReportStatus" role="status">Cargando actividad…</div><ol id="uxReportBars" class="ux-report-bars" aria-label="Pedidos por día" hidden></ol><div class="ux-actions-row"><button class="btn-secondary" id="uxReportRefresh" type="button">ACTUALIZAR</button></div></div>
       <div class="ux-panel ux-span-4"><h2>Módulos</h2><p>Indicadores separados según los módulos contratados por cada empresa.</p><div class="ux-settings-list"><div class="ux-setting"><div><b>Fidelidad</b><small>Clientes, puntos, recompensas</small></div><span class="ux-toggle" id="uxModuleLoyalty">Activo</span></div><div class="ux-setting"><div><b>Delivery</b><small>Pedidos, rutas y entrega</small></div><span class="ux-toggle" id="uxModuleDelivery">Activo</span></div></div></div>
     </div>`;
   anchor.parentNode.insertBefore(reports,anchor);
+  let weeklyActivityLoading=false,weeklyActivityAttempted=false;
+  async function loadWeeklyActivity(){
+    if(weeklyActivityLoading)return;
+    weeklyActivityLoading=true;weeklyActivityAttempted=true;
+    const status=reports.querySelector('#uxReportStatus'),bars=reports.querySelector('#uxReportBars'),button=reports.querySelector('#uxReportRefresh');
+    button.disabled=true;bars.hidden=true;bars.replaceChildren();status.textContent='Cargando actividad…';
+    try {
+      const response=await fetch('/api/stats?action=weekly_orders',{cache:'no-store'});
+      const data=await response.json();
+      if(!response.ok||!Array.isArray(data.days)||data.days.length!==7)throw new Error('No se pudo cargar la actividad');
+      const days=data.days.map(day=>{
+        const date=new Date(day?.date+'T00:00:00.000Z');
+        if(!/^\d{4}-\d{2}-\d{2}$/.test(day?.date)||!Number.isFinite(date.getTime())||!Number.isSafeInteger(day.total)||day.total<0)throw new Error('Datos de actividad inválidos');
+        return {date,total:day.total};
+      });
+      const max=Math.max(...days.map(day=>day.total));
+      if(!max){status.textContent='No hay pedidos registrados en los últimos 7 días.';return;}
+      const dateFormat=new Intl.DateTimeFormat('es-MX',{day:'numeric',month:'numeric',timeZone:'UTC'});
+      days.forEach(({date,total})=>{
+        const cell=document.createElement('li'),holder=document.createElement('div'),bar=document.createElement('i'),value=document.createElement('b'),label=document.createElement('time');
+        holder.setAttribute('aria-hidden','true');
+        bar.style.height=(100*total/max)+'%';
+        holder.append(bar);value.textContent=String(total);
+        label.dateTime=date.toISOString().slice(0,10);label.textContent=dateFormat.format(date);
+        cell.append(holder,value,label);bars.append(cell);
+      });
+      status.textContent='';bars.hidden=false;
+    }catch(_){status.textContent='No se pudo cargar la actividad semanal. Pulsa Actualizar para reintentar.';}
+    finally{weeklyActivityLoading=false;button.disabled=false;}
+  }
+  reports.querySelector('#uxReportRefresh').addEventListener('click',loadWeeklyActivity);
+
 
   const menuView=document.createElement('section');menuView.id='uxMenuView';menuView.className='ux-virtual-view';
   anchor.parentNode.insertBefore(menuView,anchor);
@@ -208,6 +240,7 @@
 
   function syncAll(){
     moveSettingsCards();loadDeploymentConfig();
+    if(document.body.dataset.uxView==='reportes'&&!weeklyActivityAttempted)loadWeeklyActivity();
     if(document.body.dataset.uxView==='ajustes'){
       loadRestaurantContact();loadInstallationStatus();
       const btn=document.getElementById('uxSaveRestaurantWhatsApp');
