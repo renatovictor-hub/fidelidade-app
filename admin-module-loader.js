@@ -37,5 +37,13 @@
     return appendSequentially(doc,index+1);
   }
 
-  window.loadRestaurantAdminModules=doc=>appendSequentially(doc);
+  window.loadRestaurantAdminModules=async doc=>{
+    await appendSequentially(doc);
+    const ready=doc.body.classList.contains('ux3') && [
+      'uxSidebar','uxOverviewV4','uxQrView','uxMenuView','uxDeliverySettingsView'
+    ].every(id=>doc.getElementById(id));
+    if(!ready||!doc.defaultView.restaurantMenuAdmin||!doc.defaultView.restaurantDeliveryAdmin){
+      throw new Error('La interfaz del panel no terminó de iniciar.');
+    }
+  };
 })();

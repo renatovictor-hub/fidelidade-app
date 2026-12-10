@@ -14,7 +14,7 @@ iframe{display:block;width:100%;height:100%;border:0;background:#f5f2f7;opacity:
 body.ready iframe{opacity:1}
 body.ready #previewLoader{display:none}
 </style>
-<script src="/admin-module-loader.js?v=20261119-delivery-settings"></script>
+<script src="/admin-module-loader.js?v=20261210-admin-shell"></script>
 </head>
 <body>
 <div id="previewLoader"><div><span></span>Cargando panel…</div></div>
@@ -31,17 +31,8 @@ const tenantConfigPromise=fetch('/api/cliente?action=public_config&t='+Date.now(
 }).catch(()=>{});
 const frame=document.getElementById('dashboardFrame');
 fetch('/api/admin-auth',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify({action:'preview_login',company:companyParam||'uai-so'})})
-  .then(async r=>{if(!r.ok)throw new Error((await r.json().catch(()=>({}))).error||'No se pudo iniciar la sesión de Preview');frame.src='/dashboard.html?v=20260927-crm1'+(companyParam?'&company='+encodeURIComponent(companyParam):'');})
+  .then(async r=>{if(!r.ok)throw new Error((await r.json().catch(()=>({}))).error||'No se pudo iniciar la sesión de Preview');frame.src='/dashboard.html?v=20261210-admin-shell'+(companyParam?'&company='+encodeURIComponent(companyParam):'');})
   .catch(e=>{const loader=document.getElementById('previewLoader');if(loader)loader.innerHTML='<div>'+String(e.message||e)+'</div>';});
-function waitForNewDashboard(d,attempt=0){
-  const ok=d.getElementById('uxOverviewV4') &&
-           d.getElementById('uxSidebar') &&
-           d.body.classList.contains('ux3');
-  if(ok) return Promise.resolve();
-  if(attempt>40) return Promise.reject(new Error('La interfaz nueva no terminó de iniciar.'));
-  return new Promise(r=>setTimeout(r,75)).then(()=>waitForNewDashboard(d,attempt+1));
-}
-
 frame.addEventListener('load',async()=>{
   const d=frame.contentDocument;
   if(!d)return;
@@ -60,7 +51,6 @@ frame.addEventListener('load',async()=>{
       d.title='Dashboard '+name+' - Gestión';
     }
     await window.loadRestaurantAdminModules(d);
-    await waitForNewDashboard(d);
     if(cfg){
       const name=cfg.short_name||cfg.name||'Restaurante';
       const brand=d.querySelector('#uxSidebar .ux-brand strong');if(brand)brand.textContent=name;
