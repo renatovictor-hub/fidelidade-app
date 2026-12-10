@@ -457,18 +457,11 @@ async function addressFromDeliveryLocation({latitude, longitude}, apiKey) {
 
 function normalizeDeliveryAddress(raw) {
     if (!raw || !["street", "supermanzana", "manzana", "exterior"].every(key=>typeof raw[key] === "string")) return null;
-    let street = cleanOrderText(raw.street, 150);
+    const street = cleanOrderText(raw.street, 150);
     const supermanzana = cleanOrderText(raw?.supermanzana, 20);
     const manzana = cleanOrderText(raw?.manzana, 20);
     const exterior = cleanOrderText(raw?.exterior, 20);
     if (street.length < 3 || !supermanzana || !manzana || !exterior) return null;
-    const [line, ...locality] = street.split(",").map(part=>part.trim());
-    const numbered = /^(.*\S)\s+(\d+)$/.exec(line);
-    if (numbered && numbered[2] === manzana && exterior !== manzana &&
-        /[\p{L}]/u.test(numbered[1]) &&
-        !/^(?:calle|c\.?|avenida|av\.?|cerrada|privada|andador|retorno|boulevard|blvd\.?)$/i.test(numbered[1])) {
-        street = [numbered[1], ...locality].filter(Boolean).join(", ");
-    }
     return {street, supermanzana, manzana, exterior};
 }
 
