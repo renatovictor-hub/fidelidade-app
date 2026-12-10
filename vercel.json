@@ -16,6 +16,10 @@
     {
       "path": "/api/sendpush?job=birthdays",
       "schedule": "0 14 * * *"
+    },
+    {
+      "path": "/api/fidelidad-growth?job=campaigns",
+      "schedule": "0 15 * * *"
     }
   ]
 }

@@ -148,7 +148,7 @@ export default async function handler(req, res) {
 
         await db.ref().update(updates);
 
-        const push = await enviarNotificacao({
+        const push = await enviarNotificacao({tenant,
             uid: uidLimpo,
             telefone: cliente.telefone || "",
             titulo: "⭐ ¡Ganaste puntos!",
@@ -160,14 +160,14 @@ export default async function handler(req, res) {
 
         if (indicacao.aplicada) {
             await Promise.allSettled([
-                enviarNotificacao({
+                enviarNotificacao({tenant,
                     uid: uidLimpo,
                     telefone: cliente.telefone || "",
                     titulo: "🎁 ¡Bonus por invitación!",
                     mensagem: `Ganaste ${indicacao.pontos_amigo} puntos extra por tu primera compra con invitación.`,
                     url: CFG.domain+"/"
                 }),
-                enviarNotificacao({
+                enviarNotificacao({tenant,
                     uid: indicacao.indicador_uid,
                     telefone: indicadorCliente?.telefone || "",
                     titulo: "🤝 ¡Tu amigo compró!",

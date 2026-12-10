@@ -316,10 +316,10 @@ function publicOrder(id, order) {
     };
 }
 
-async function notifyOrderStatus(order) {
+async function notifyOrderStatus(order,tenant) {
     const meta = ORDER_STATUS[order.status];
     if (!meta) return;
-    await enviarNotificacao({
+    await enviarNotificacao({tenant,
         uid: order.uid || "",
         telefone: order.phone || "",
         titulo: `${meta.label} · ${order.code || RESTAURANT_CONFIG.shortName}`,
@@ -642,7 +642,7 @@ async function refundVipBenefitForCancelledOrder(db,order){
     await db.ref("vip_benefit_redemptions").push().set({...request,request_id:order.vipBenefitRequestId,status:"refunded",order_id:order.id||"",refunded_at:new Date().toISOString()});
     return true;
 }
-async function awardLoyaltyForDeliveredOrder(db,id,order){
+async function awardLoyaltyForDeliveredOrder(db,id,order,tenant){
     if(!order?.uid||!/^user_\d+$/.test(String(order.uid)))return {awarded:false};
     const [baseSnap,bonusSnap]=await Promise.all([db.ref("config/loyalty_base").once("value"),db.ref("config/bonus_pontos").once("value")]);
     const baseCfg=baseSnap.val()||{},bonus=bonusSnap.val()||{};
@@ -709,15 +709,15 @@ async function awardLoyaltyForDeliveredOrder(db,id,order){
                     if(Object.keys(updates).length)await db.ref().update(updates);
                     referral={applied:true,friend_points:friendPts,referrer_points:refPts,referrer_uid:refUid};
                     await Promise.allSettled([
-                        friendPts?enviarNotificacao({uid:order.uid,telefone:order.phone||"",titulo:"🎁 ¡Bonus por invitación!",mensagem:`Ganaste ${friendPts} puntos extra por tu primera compra con invitación.`,url:RESTAURANT_CONFIG.domain+"/"}):null,
-                        refPts?enviarNotificacao({uid:refUid,telefone:refSnap.val()?.telefone||"",titulo:"🤝 ¡Tu amigo compró!",mensagem:`Ganaste ${refPts} puntos porque tu amigo hizo su primera compra válida.`,url:RESTAURANT_CONFIG.domain+"/"}):null
+                        friendPts?enviarNotificacao({tenant,uid:order.uid,telefone:order.phone||"",titulo:"🎁 ¡Bonus por invitación!",mensagem:`Ganaste ${friendPts} puntos extra por tu primera compra con invitación.`,url:RESTAURANT_CONFIG.domain+"/"}):null,
+                        refPts?enviarNotificacao({tenant,uid:refUid,telefone:refSnap.val()?.telefone||"",titulo:"🤝 ¡Tu amigo compró!",mensagem:`Ganaste ${refPts} puntos porque tu amigo hizo su primera compra válida.`,url:RESTAURANT_CONFIG.domain+"/"}):null
                     ]);
             }
             }
         }
     }
     await db.ref("pedidos/"+id).update({loyalty_awarded:true,loyalty_points:points,loyalty_awarded_at:new Date().toISOString(),loyalty_referral:referral});
-    await enviarNotificacao({uid:order.uid,telefone:order.phone||"",titulo:"⭐ ¡Ganaste puntos!",mensagem:`Sumaste ${points} puntos por tu pedido. Ya están disponibles en tu cuenta.`,url:RESTAURANT_CONFIG.domain+"/"}).catch(()=>null);
+    await enviarNotificacao({tenant,uid:order.uid,telefone:order.phone||"",titulo:"⭐ ¡Ganaste puntos!",mensagem:`Sumaste ${points} puntos por tu pedido. Ya están disponibles en tu cuenta.`,url:RESTAURANT_CONFIG.domain+"/"}).catch(()=>null);
     return {awarded:true,points,referral};
 }
 
@@ -1037,9 +1037,10 @@ async function handleOrderStatus(req, res) {
         updatedAt: now,
         history: { ...(current.history || {}), [status]:{ at:now, label:ORDER_STATUS[status].label } }
     };
+    const tenant=tenantFromRequest(req);
     let loyalty=null;
-    if(status==="delivered")loyalty=await awardLoyaltyForDeliveredOrder(db,id,order);
-    await notifyOrderStatus(order);
+    if(status==="delivered")loyalty=await awardLoyaltyForDeliveredOrder(db,id,order,tenant);
+    await notifyOrderStatus(order,tenant);
     return res.status(200).json({ success:true, order:publicOrder(id, order), loyalty });
 }
 
@@ -1173,6 +1174,31 @@ export default async function handler(req, res) {
             return res.status(200).json({success:true,uid,nome:user?.nome||user?.nombre||nome,telefone,nascimento,recovered});
         } catch(error) {
             return res.status(500).json({error:"No se pudo crear la sesión del cliente",details:error.message});
+        }
+    }
+
+    if (req.method === "POST" && req.body?.action === "auth_existing") {
+        try {
+            const telefone=String(req.body?.telefone||"").replace(/\D/g,"");
+            const nascimento=String(req.body?.nascimento||"").trim();
+            if(telefone.length!==10||!/^\d{4}-\d{2}-\d{2}$/.test(nascimento))
+                return res.status(400).json({error:"Ingresa tu teléfono y fecha de nacimiento."});
+            const db=requestDb(req);
+            const rate=await authRateLimit(db,req,telefone);
+            if(!rate.allowed)return res.status(429).json({error:"Demasiados intentos. Intenta nuevamente en unos minutos."});
+            const snap=await db.ref("users").orderByChild("telefone").equalTo(telefone).once("value");
+            const matching=Object.entries(snap.val()||{}).filter(([uid,user])=>{
+                const savedBirth=String(user?.nascimento||user?.cumpleanos||"").trim();
+                return /^user_\d+$/.test(uid)&&savedBirth&&savedBirth===nascimento;
+            });
+            if(matching.length!==1)return res.status(403).json({error:"No pudimos validar tu cuenta. Revisa tus datos o comunícate con el restaurante."});
+            const [[uid,user]]=matching;
+            setClientSession(res,uid,activeTenant);
+            await clearAuthRate(rate.ref);
+            return res.status(200).json({success:true,uid,nome:user.nome||user.nombre||"",telefone,nascimento});
+        } catch(error) {
+            console.error("Existing customer login:",error?.message||"internal error");
+            return res.status(500).json({error:"No se pudo iniciar sesión. Intenta nuevamente."});
         }
     }
 

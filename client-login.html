@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Acceso de clientes</title>
+<style>
+:root{color-scheme:light;--brand:#3d4656}*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f6f4f7;color:#221b26;font:16px system-ui,sans-serif;padding:20px}
+main{width:min(100%,420px);padding:28px;background:#fff;border:1px solid #eee8ef;border-top:5px solid var(--brand);border-radius:20px;box-shadow:0 12px 32px #20102714}
+h1{margin:9px 0 4px;font-size:26px}p{color:#534d57;line-height:1.5}.brand{color:var(--brand);font-weight:800}label{display:grid;gap:6px;font-weight:650;margin:15px 0}
+input,button{width:100%;min-height:46px;padding:10px 12px;border-radius:10px;font:inherit}
+input{border:1px solid #bdb5c1;background:#fff}button{border:0;background:var(--brand);color:#fff;font-weight:800;cursor:pointer}button:disabled{opacity:.65;cursor:default}
+#loginStatus{font-size:14px;min-height:20px}#loginStatus[data-error]{color:#9b233c}.install-link{display:block;margin-top:12px;color:#45374d;font-size:14px}
+</style>
+<script src="/tenant-request-context.js?v=20261009-tenant1"></script>
+</head>
+<body>
+<main>
+<div id="restaurantName" class="brand">Fidelidad</div>
+<h1>Ya tengo una cuenta</h1>
+<p>Entra con el teléfono y la fecha de nacimiento de tu cuenta.</p>
+<form id="customerLogin" hidden>
+<label>Teléfono de 10 dígitos<input name="phone" type="tel" autocomplete="tel-national" inputmode="tel" maxlength="24" required></label>
+<label>Fecha de nacimiento<input name="birth" type="date" autocomplete="bday" required></label>
+<button type="submit">ENTRAR</button>
+</form>
+<p id="loginStatus" role="status" aria-live="polite">Cargando…</p>
+<a id="installLink" class="install-link">¿Todavía no tienes cuenta? Instala la app</a>
+</main>
+<script>
+const company=String(new URLSearchParams(location.search).get('company')||'uai-so').trim();
+const form=document.getElementById('customerLogin');
+const statusText=document.getElementById('loginStatus');
+const install=new URL('/onboarding.html',location.origin);
+install.searchParams.set('company',company);
+document.getElementById('installLink').href=install;
+let ready=false;
+function showStatus(message,error=false){
+  statusText.textContent=message;
+  statusText.toggleAttribute('data-error',error);
+}
+async function loadCompany(){
+  if(!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(company)){
+    showStatus('Restaurante no disponible.',true);
+    return;
+  }
+  try{
+    const r=await fetch('/api/cliente?action=public_config',{cache:'no-store'});
+    if(!r.ok)throw new Error();
+    const cfg=await r.json();
+    if(String(cfg.restaurant_id||cfg.id||'uai-so')!==company)throw new Error();
+    document.getElementById('restaurantName').textContent=cfg.short_name||cfg.name||'Fidelidad';
+    if(/^#[0-9a-f]{6}$/i.test(cfg.primary_color||''))document.documentElement.style.setProperty('--brand',cfg.primary_color);
+    form.hidden=false;
+    ready=true;
+    showStatus('');
+  }catch{
+    showStatus('No se pudo abrir este restaurante. Revisa el enlace.',true);
+  }
+}
+form.addEventListener('submit',async event=>{
+  event.preventDefault();
+  if(!ready)return;
+  const btn=form.querySelector('button');
+  if(btn.disabled)return;
+  const telefone=form.elements.phone.value.replace(/\D/g,'');
+  const nascimento=form.elements.birth.value;
+  if(telefone.length!==10||!nascimento){
+    showStatus('Ingresa tu teléfono de 10 dígitos y fecha de nacimiento.',true);
+    return;
+  }
+  btn.disabled=true;
+  showStatus('Verificando…');
+  try{
+    const r=await fetch('/api/cliente',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'auth_existing',company,telefone,nascimento})});
+    const data=await r.json();
+    if(!r.ok||!data.success||!/^user_\d+$/.test(data.uid||''))throw new Error(data.error||'No se pudo iniciar sesión.');
+    try{
+      if(localStorage.getItem('loyalty_company')!==company){
+        ['uid','nome','telefone','nascimento','push','referral_uid'].forEach(key=>localStorage.removeItem(key));
+      }
+      Object.entries({loyalty_company:company,uid:data.uid,nome:data.nome||'Cliente',telefone,nascimento}).forEach(([key,val])=>localStorage.setItem(key,val));
+    }catch{}
+    const dest=new URL('/app-v11-next.html',location.origin);
+    dest.searchParams.set('company',company);
+    dest.searchParams.set('uid',data.uid);
+    dest.hash='home';
+    location.assign(dest.href);
+  }catch(err){
+    showStatus(err.message||'No se pudo iniciar sesión.',true);
+  }finally{
+    btn.disabled=false;
+  }
+});
+loadCompany();
+</script>
+</body>
+</html>

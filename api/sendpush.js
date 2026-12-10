@@ -101,7 +101,7 @@ export default async function handler(req, res) {
           ? `Tu regalo de cumpleaños estará disponible muy pronto: ${cfg.regalo || "beneficio especial"}.`
           : `¡Hoy es tu día! Ya tienes disponible: ${cfg.regalo || "un regalo especial"}.`;
 
-        const r = await enviarNotificacao({
+        const r = await enviarNotificacao({tenant,
           telefone,
           titulo,
           mensagem,
@@ -421,7 +421,8 @@ export default async function handler(req, res) {
     const { todos, telefones, publico } = audiencia;
     if (!todos && !telefones.length) return res.status(400).json({ error: "No hay clientes con notificaciones disponibles en este segmento." });
 
-    const data = await enviarNotificacao({ titulo, mensagem: desc, url: link, imagem, todos, telefones });
+    const data = await enviarNotificacao({tenant, titulo, mensagem: desc, url: link, imagem, todos, telefones });
+    if(data?.reason==="restaurant_push_not_configured")return res.status(409).json({error:"Configura las notificaciones de este restaurante antes de enviar."});
     if (data?.skipped) return res.status(500).json({ error: "ONESIGNAL_REST_KEY no configurada en Vercel." });
     if (data?.error) return res.status(data.status || 502).json({ error: "OneSignal rechazó la notificación", details: data.details });
 
