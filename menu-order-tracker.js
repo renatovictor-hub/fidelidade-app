@@ -110,6 +110,7 @@
       if(cart.length<previousCount)showToast('Quitamos artículos que ya no están disponibles.');
       if(typeof renderCatalog==='function')renderCatalog();
       if(typeof renderFeed==='function')renderFeed();
+      if(menuView==='explore'&&!$('feed').querySelector('.dish'))setView('catalog',false);
       if($('upsellWrap')?.classList.contains('open'))renderUpsell();
       if($('cartWrap')?.classList.contains('open'))renderCart();
       if($('checkoutWrap')?.classList.contains('open'))updateCheckout();

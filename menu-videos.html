@@ -146,7 +146,7 @@ let MXN=new Intl.NumberFormat('es-MX',{style:'currency',currency:'MXN',maximumFr
 const qs=new URLSearchParams(location.search),uid=String(qs.get('uid')||'').trim();
 let checkoutIdentity=null, checkoutProfileRequest=null, pendingAddressReview='';
 const addressFieldIds={street:'deliveryAddress',supermanzana:'deliverySupermanzana',manzana:'deliveryManzana',exterior:'deliveryExterior'};
-let cart=readCart(),activeIndex=0,muted=true,toastTimer,menuView=(localStorage.getItem('restaurant_menu_view')||localStorage.getItem('uaiso_menu_view'))==='explore'?'explore':'catalog',activeCategory='TODOS',detailState=null,videoProductId=null,deliveryQuote=null,deliveryQuoteRequest=null,addressTimer=null,addressAbort=null,addressSuggestions=[],placesSessionToken=createPlacesSessionToken();
+let cart=readCart(),activeIndex=0,muted=true,toastTimer,menuView=(qs.get('view')==='explore'||(localStorage.getItem('restaurant_menu_view')||localStorage.getItem('uaiso_menu_view'))==='explore')?'explore':'catalog',activeCategory='TODOS',detailState=null,videoProductId=null,deliveryQuote=null,deliveryQuoteRequest=null,addressTimer=null,addressAbort=null,addressSuggestions=[],placesSessionToken=createPlacesSessionToken();
 const $=id=>document.getElementById(id),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot',"'":'&#39;'}[c]));
 
 function mediaPlaceholder(){return '<div class="media-placeholder" aria-hidden="true">🥟</div>'}
@@ -175,8 +175,9 @@ function toggleSound(event){
   document.querySelectorAll('.sound').forEach(b=>b.textContent=muted?'🔇':'🔊');
   if(!muted){document.querySelector(`.dish[data-index="${activeIndex}"] video`)?.play().catch(()=>{})}
 }
-function setView(view){
-  const previous=menuView;menuView=view==='catalog'?'catalog':'explore';localStorage.setItem('restaurant_menu_view',menuView);
+function setView(view,remember=true){
+  const previous=menuView;menuView=view==='catalog'?'catalog':'explore';
+  if(remember)localStorage.setItem('restaurant_menu_view',menuView);
   if(previous==='explore'&&menuView==='catalog'){
     const featuredId=$('feed').querySelector(`.dish[data-index="${activeIndex}"]`)?.dataset.id;
     const featured=product(featuredId);
@@ -510,7 +511,7 @@ async function initTenantMenu(){
   if(company&&company!=='uai-so')PRODUCTS=[];
   renderFeed();
   renderCartBadge();
-  setView(menuView);
+  setView(menuView,false);
   if(!PRODUCTS.length){
     const list=$('productList');
     if(list)list.innerHTML='<div class="empty-search">Este restaurante todavía no publicó productos.</div>';
@@ -518,7 +519,7 @@ async function initTenantMenu(){
 }
 initTenantMenu();
 </script>
-<script src="/menu-order-tracker.js?v=20261209-manzana-route"></script>
+<script src="/menu-order-tracker.js?v=20261209-explore-entry"></script>
 <script src="/tenant-runtime.js?v=20261005-1"></script>
 </body>
 </html>
