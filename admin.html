@@ -9,7 +9,7 @@
         * { box-sizing:border-box; }
         html, body { margin:0; min-height:100%; }
         body { min-height:100vh; background:#f0f2f5; font-family:'Segoe UI',Tahoma,Geneva,Verdana,sans-serif; color:#333; }
-        #loginView { min-height:100vh; display:flex; align-items:center; justify-content:center; padding:20px; }
+        #loginView { min-height:100vh; display:none; align-items:center; justify-content:center; padding:20px; }
         .login-card { width:100%; max-width:390px; background:white; border-radius:18px; padding:30px; box-shadow:0 12px 35px rgba(0,0,0,.12); border-top:5px solid var(--amarelo); }
         h1 { color:var(--roxo); margin:0 0 6px; font-size:25px; }
         p { color:#777; margin:0 0 22px; }
@@ -19,10 +19,16 @@
         #btnLogin { width:100%; margin-top:15px; padding:14px; background:var(--roxo); color:white; }
         button:disabled { opacity:.6; cursor:not-allowed; }
         #erro { min-height:20px; margin-top:12px; color:#c0392b; font-size:13px; }
-        #dashboardView { display:none; width:100%; min-height:100vh; background:#f0f2f5; }
+        #dashboardView { position:relative; display:none; width:100%; min-height:100vh; background:#f5f2f7; }
+        #dashboardLoading { position:absolute; inset:0; display:grid; place-content:center; justify-items:center; gap:12px; padding:20px; text-align:center; color:var(--roxo); }
+        #dashboardRetry { padding:10px 16px; color:#fff; background:var(--roxo); }
+        #dashboardView.ready #dashboardLoading { display:none; }
+        #dashboardView:not(.ready) #dashboardFrame { visibility:hidden; }
         #dashboardFrame { display:block; width:100%; height:100vh; border:0; background:#f0f2f5; }
     </style>
-<script src="/admin-module-loader.js?v=20261119-delivery-settings"></script>\n</head>
+<script src="/tenant-request-context.js?v=20261013-tenant-menu"></script>
+<script src="/admin-module-loader.js?v=20261210-admin-shell"></script>
+</head>
 <body>
     <section id="loginView">
         <div class="login-card">
@@ -38,11 +44,18 @@
     </section>
 
     <section id="dashboardView">
+        <div id="dashboardLoading">
+            <div id="dashboardStatus" role="status">Cargando panel…</div>
+            <button id="dashboardRetry" type="button" hidden>Reintentar</button>
+        </div>
         <iframe id="dashboardFrame" title="Dashboard Restaurante"></iframe>
     </section>
 
     <script>
-        fetch('/api/cliente?action=public_config&t='+Date.now(),{cache:'no-store'}).then(r=>r.ok?r.json():null).then(cfg=>{
+        const company = new URLSearchParams(location.search).get('company')?.trim();
+        const dashboardQuery = new URLSearchParams({v:'20261210-admin-shell'});
+        if(company) dashboardQuery.set('company',company);
+        const tenantConfig = fetch('/api/cliente?action=public_config&t='+Date.now(),{cache:'no-store'}).then(r=>r.ok?r.json():null).then(cfg=>{
             if(!cfg)return;
             const name=cfg.short_name||cfg.name||'Restaurante';
             document.title=name+' - Acceso Administrativo';
@@ -50,6 +63,7 @@
             document.documentElement.style.setProperty('--amarelo',cfg.accent_color||'#ffcc00');
             const h=document.querySelector('#loginView h1');if(h)h.textContent=name;
             const frame=document.getElementById('dashboardFrame');if(frame)frame.title='Dashboard '+name;
+            return cfg;
         }).catch(()=>{});
 
         const TAB_KEY = 'restaurant_admin_tab_unlocked';
@@ -61,11 +75,14 @@
         const loginView = document.getElementById('loginView');
         const dashboardView = document.getElementById('dashboardView');
         const dashboardFrame = document.getElementById('dashboardFrame');
+        const dashboardStatus = document.getElementById('dashboardStatus');
+        const dashboardRetry = document.getElementById('dashboardRetry');
         const passwordInput = document.getElementById('password');
         const erro = document.getElementById('erro');
 
         function mostrarLogin(mensagem = '') {
             dashboardView.style.display = 'none';
+            dashboardView.classList.remove('ready');
             loginView.style.display = 'flex';
             dashboardFrame.removeAttribute('src');
             passwordInput.value = '';
@@ -73,12 +90,22 @@
             setTimeout(() => passwordInput.focus(), 50);
         }
 
-        function prepararDashboard() {
+        async function prepararDashboard() {
+            const doc = dashboardFrame.contentDocument;
+            if (!dashboardFrame.hasAttribute('src') || !doc || doc.URL === 'about:blank') return;
+            const isCurrent = () => dashboardView.style.display === 'block' && dashboardFrame.contentDocument === doc;
             try {
-                const doc = dashboardFrame.contentDocument;
-                if (!doc) return;
+                const cfg = await tenantConfig;
+                if (!isCurrent()) return;
+                if (cfg) {
+                    doc.defaultView.__restaurantConfig = cfg;
+                    const primary = cfg.primary_color || '#6b7280';
+                    const accent = cfg.accent_color || primary;
+                    doc.documentElement.style.setProperty('--tenant-primary',primary);
+                    doc.documentElement.style.setProperty('--tenant-accent',accent);
+                }
                 const header = doc.querySelector('header');
-                if (!header) return;
+                if (!header) throw new Error('No se pudo cargar el panel base.');
 
                 if (!doc.getElementById('adminLogoutBtn')) {
                     header.style.position = 'relative';
@@ -100,22 +127,32 @@
                     doc.head.appendChild(style);
                 }
 
-                if (typeof window.loadRestaurantAdminModules === 'function') {
-                    window.loadRestaurantAdminModules(doc).catch(error => console.error('Admin modules:', error));
-                }
+                await window.loadRestaurantAdminModules(doc);
+                if (!isCurrent()) return;
 
                 ['pointerdown','keydown','touchstart'].forEach(eventName => {
                     doc.addEventListener(eventName, reiniciarInatividade, { passive:true });
                 });
-            } catch (_) {}
+                dashboardView.classList.add('ready');
+            } catch (error) {
+                if (!isCurrent()) return;
+                console.error('Admin modules:', error);
+                dashboardStatus.textContent = 'No se pudo cargar el panel.';
+                dashboardRetry.hidden = false;
+            }
         }
 
         function mostrarDashboard() {
             loginView.style.display = 'none';
             dashboardView.style.display = 'block';
-            if (!dashboardFrame.getAttribute('src')) dashboardFrame.src = '/dashboard.html?v=20260825-3';
+            dashboardView.classList.remove('ready');
+            dashboardStatus.textContent = 'Cargando panel…';
+            dashboardRetry.hidden = true;
+            dashboardFrame.src = '/dashboard.html?' + dashboardQuery;
             reiniciarInatividade();
         }
+
+        dashboardRetry.addEventListener('click', mostrarDashboard);
 
         async function encerrarSessao(mensagem = 'Sesión cerrada. Ingresa tu contraseña nuevamente.') {
             if (logoutInProgress) return;
@@ -174,5 +211,6 @@
         });
         verificarSessaoInicial();
     </script>
-<script src="/tenant-runtime.js?v=20261005-1"></script>\n</body>
+<script src="/tenant-runtime.js?v=20261005-1"></script>
+</body>
 </html>
