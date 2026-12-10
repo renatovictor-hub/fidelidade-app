@@ -457,11 +457,18 @@ async function addressFromDeliveryLocation({latitude, longitude}, apiKey) {
 
 function normalizeDeliveryAddress(raw) {
     if (!raw || !["street", "supermanzana", "manzana", "exterior"].every(key=>typeof raw[key] === "string")) return null;
-    const street = cleanOrderText(raw.street, 150);
+    let street = cleanOrderText(raw.street, 150);
     const supermanzana = cleanOrderText(raw?.supermanzana, 20);
     const manzana = cleanOrderText(raw?.manzana, 20);
     const exterior = cleanOrderText(raw?.exterior, 20);
     if (street.length < 3 || !supermanzana || !manzana || !exterior) return null;
+    const [line, ...locality] = street.split(",").map(part=>part.trim());
+    const numbered = /^(.*\S)\s+(\d+)$/.exec(line);
+    if (numbered && numbered[2] === manzana && exterior !== manzana &&
+        /[\p{L}]/u.test(numbered[1]) &&
+        !/^(?:calle|c\.?|avenida|av\.?|cerrada|privada|andador|retorno|boulevard|blvd\.?)$/i.test(numbered[1])) {
+        street = [numbered[1], ...locality].filter(Boolean).join(", ");
+    }
     return {street, supermanzana, manzana, exterior};
 }
 
@@ -482,7 +489,6 @@ async function handleCheckoutProfile(req, res) {
     const fields = normalizeDeliveryAddress(stored?.fields);
     const destination = fields ? {
         fields,
-        location:destinationWaypoint(stored.location)?.location?.latLng || null,
         insidePlaza:stored.insidePlaza === true, residential:stored.residential === true,
         needsQr:stored.needsQr === true,
         references:cleanOrderText(stored.references, 140),
@@ -502,7 +508,7 @@ async function secureDeliveryQuote(body, db, company){
     if (submitted.fields != null && !fields) {
         throw Object.assign(new Error("Completa la calle, la supermanzana, la manzana y el lote o número exterior."), {status:400});
     }
-    const raw = fields ? {...submitted, placeId:null, address:fullDeliveryAddress(fields)} : submitted;
+    const raw = fields ? {address:fullDeliveryAddress(fields)} : submitted;
     const destination = destinationWaypoint(raw, settings.addressSuffix);
     if (!destination) throw Object.assign(new Error("Indica una ubicación o dirección válida."), { status: 400 });
     const apiKey = String(process.env.GOOGLE_ROUTES_API_KEY || "").trim();
@@ -794,7 +800,6 @@ async function handleOrderCreate(req, res, company) {
     if (fields && (body.saveDeliveryAddress === true || !normalizeDeliveryAddress(profile.delivery_address?.fields))) {
         const details = body.deliveryDetails || {};
         changes[`users/${uid}/delivery_address`] = {fields,
-            location:destinationWaypoint({...body.deliveryDestination, placeId:null})?.location?.latLng || null,
             insidePlaza:body.insidePlaza === true, residential:body.residential === true,
             needsQr:body.residential === true && details.needsQr === true,
             references:cleanOrderText(details.references, 140),
