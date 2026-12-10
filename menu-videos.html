@@ -144,7 +144,7 @@
 let PRODUCTS=window.uaiSoMenuMedia.map(product=>({...product}));
 let MXN=new Intl.NumberFormat('es-MX',{style:'currency',currency:'MXN',maximumFractionDigits:2,minimumFractionDigits:0});
 const qs=new URLSearchParams(location.search),uid=String(qs.get('uid')||'').trim();
-let checkoutIdentity=null, checkoutProfileRequest=null;
+let checkoutIdentity=null, checkoutProfileRequest=null, pendingAddressReview='';
 const addressFieldIds={street:'deliveryAddress',supermanzana:'deliverySupermanzana',manzana:'deliveryManzana',exterior:'deliveryExterior'};
 let cart=readCart(),activeIndex=0,muted=true,toastTimer,menuView=(localStorage.getItem('restaurant_menu_view')||localStorage.getItem('uaiso_menu_view'))==='explore'?'explore':'catalog',activeCategory='TODOS',detailState=null,videoProductId=null,deliveryQuote=null,deliveryQuoteRequest=null,addressTimer=null,addressAbort=null,addressSuggestions=[],placesSessionToken=createPlacesSessionToken();
 const $=id=>document.getElementById(id),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot',"'":'&#39;'}[c]));
@@ -332,6 +332,8 @@ function setDeliveryStatus(text,type=''){$('deliveryStatus').textContent=text;$(
 function invalidateDeliveryQuote(){
   deliveryQuoteRequest?.abort();
   deliveryQuote=null;
+  pendingAddressReview='';
+  $('calculateDeliveryButton').textContent='Confirmar y calcular envío';
   setDeliveryStatus('');
   updateCheckout();
 }
@@ -358,6 +360,7 @@ async function calculateDelivery(){
   const scheduled=selectedValue('orderTime')==='scheduled', deliveryAt=scheduled?$('scheduledAt').value:'';
   if(scheduled&&!deliveryAt)return setDeliveryStatus('Elige primero la fecha y hora de entrega.','error');
   hideAddressSuggestions();
+  const confirmedAddress=pendingAddressReview;
   invalidateDeliveryQuote();
   const request=new AbortController();
   deliveryQuoteRequest=request;
@@ -366,11 +369,16 @@ async function calculateDelivery(){
   button.textContent='CALCULANDO...';
   try{
     const response=await fetch('/api/cliente',{method:'POST',headers:{'Content-Type':'application/json'},signal:request.signal,body:JSON.stringify({
-      action:'delivery_quote',destination:{fields},
+      action:'delivery_quote',destination:{fields,confirmedAddress},
       insidePlaza:$('insidePlaza').checked,residential:$('residentialDelivery')?.checked===true,deliveryAt
     })});
     const data=await response.json().catch(()=>({}));
     if(request.signal.aborted)return;
+    if(response.status===409&&data.addressReview){
+      pendingAddressReview=data.addressReview;
+      setDeliveryStatus(data.error+' '+data.addressReview);
+      return;
+    }
     if(!response.ok)throw new Error(data.error||'No pudimos calcular el envío.');
     showDeliveryQuote(data);
   }catch(error){
@@ -379,7 +387,7 @@ async function calculateDelivery(){
     if(deliveryQuoteRequest===request){
       deliveryQuoteRequest=null;
       button.disabled=false;
-      button.textContent='Confirmar y calcular envío';
+      button.textContent=pendingAddressReview?'Usar esta dirección y calcular':'Confirmar y calcular envío';
     }
   }
 }
@@ -510,7 +518,7 @@ async function initTenantMenu(){
 }
 initTenantMenu();
 </script>
-<script src="/menu-order-tracker.js?v=20261209-upsell-step"></script>
+<script src="/menu-order-tracker.js?v=20261209-manzana-route"></script>
 <script src="/tenant-runtime.js?v=20261005-1"></script>
 </body>
 </html>

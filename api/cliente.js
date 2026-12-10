@@ -470,6 +470,20 @@ function fullDeliveryAddress({street, supermanzana, manzana, exterior}) {
     return [line, `SM ${supermanzana}`, `Mz ${manzana}`, `Lote / Núm. ${exterior}`, ...locality.map(part=>part.trim())].filter(Boolean).join(", ");
 }
 
+function deliveryRouteAddress(fields, fullAddress) {
+    const [line, ...locality] = fields.street.split(",").map(part=>part.trim()).filter(Boolean);
+    const numbered = /^(.*\S)\s+#?(\d+[a-z]?)$/i.exec(line || "");
+    const roadType = /^(?:calle|avenida|av\.?|c\.?|cerrada|privada|andador|retorno|boulevard|blvd\.?)$/i;
+    if (!/^\d+[a-z]?$/i.test(fields.manzana) || (numbered && roadType.test(numbered[1]))) {
+        return {address:fullAddress, requiresReview:false};
+    }
+    if (numbered && numbered[2].toLowerCase() !== fields.manzana.toLowerCase()) {
+        return {address:fullAddress, requiresReview:true};
+    }
+    const street = numbered ? `${numbered[1]} ${fields.manzana}` : `${line} ${fields.manzana}`;
+    return {address:[street, ...(locality.length ? locality : [`SM ${fields.supermanzana}`])].join(", "), requiresReview:false};
+}
+
 async function handleCheckoutProfile(req, res) {
     const session = readClientSession(req);
     if (!/^user_\d+$/.test(session?.uid || "") || session.tenant !== tenantFromRequest(req)) {
@@ -502,7 +516,13 @@ async function secureDeliveryQuote(body, db, company){
         throw Object.assign(new Error("Completa la calle, la supermanzana, la manzana y el lote o número exterior."), {status:400});
     }
     const raw = fields ? {address:fullDeliveryAddress(fields)} : submitted;
-    const destination = destinationWaypoint(raw, settings.addressSuffix);
+    const lookup = fields ? deliveryRouteAddress(fields, raw.address) : null;
+    if (lookup?.requiresReview && submitted.confirmedAddress !== raw.address) {
+        throw Object.assign(new Error("El número de la calle y la manzana son distintos. Revisa esta dirección antes de calcular."), {
+            status:409, addressReview:raw.address
+        });
+    }
+    const destination = destinationWaypoint(lookup ? {address:lookup.address} : raw, settings.addressSuffix);
     if (!destination) throw Object.assign(new Error("Indica una ubicación o dirección válida."), { status: 400 });
     const apiKey = String(process.env.GOOGLE_ROUTES_API_KEY || "").trim();
     if (!apiKey) throw Object.assign(new Error("El cálculo automático de envío no está disponible en este momento."), { status: 503 });
@@ -535,7 +555,7 @@ async function secureDeliveryQuote(body, db, company){
     });
     if (!price) throw Object.assign(new Error("La dirección está fuera de la zona de entrega."), { status: 422 });
     const durationSeconds = Math.max(0, Number.parseInt(String(route.duration || "0s"),10) || 0);
-    return { distanceKm: distanceMeters / 1000, durationMinutes: Math.max(1,Math.ceil(durationSeconds/60)), address, ...price };
+    return { distanceKm: distanceMeters / 1000, durationMinutes: Math.max(1,Math.ceil(durationSeconds/60)), address, ...(lookup ? {lookupAddress:destination.address} : {}), ...price };
 }
 
 async function loadMenuSettings(db){
@@ -776,6 +796,7 @@ async function handleOrderCreate(req, res, company) {
         route: secureRoute ? {
             distanceKm: secureRoute.distanceKm,
             durationMinutes: secureRoute.durationMinutes,
+            ...(secureRoute.lookupAddress ? {lookupAddress:secureRoute.lookupAddress} : {}),
             breakdown: secureRoute.breakdown
         } : null,
         items,
@@ -1036,7 +1057,10 @@ async function handleDeliveryQuote(req, res, company) {
         return res.status(200).json(quote);
     } catch (error) {
         if (!error.status) console.error("Delivery quote error:", error?.message || error);
-        return res.status(error.status || 500).json({ error: error.status ? error.message : "No pudimos calcular el envío en este momento." });
+        return res.status(error.status || 500).json({
+            error:error.status ? error.message : "No pudimos calcular el envío en este momento.",
+            ...(error.addressReview ? {addressReview:error.addressReview} : {})
+        });
     }
 }
 
