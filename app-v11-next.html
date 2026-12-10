@@ -69,7 +69,7 @@ frame.addEventListener('load',()=>{
   .nav[data-tab="qr"] .nav-badge-v11{display:none}.nav-badge-v11.hidden{display:none}
   html[data-plan="fidelity"] [data-delivery-only],html[data-plan="fidelity"] #v11ActiveOrder,html[data-plan="fidelity"] #v11OrderHistory{display:none!important}
   html[data-plan="fidelity"] .quick{grid-template-columns:1fr!important}
-  html[data-plan="fidelity"] .quick a[href="/menu-videos.html"]{display:none!important}
+  html[data-plan="fidelity"] #restaurantMenu{display:none!important}
   .client-banner-carousel{position:relative;width:100%;overflow:hidden;border-radius:18px;box-shadow:var(--shadow);margin:0 0 18px;background:#eee}
   .client-banner-track{display:flex;width:100%;transition:transform .55s ease}
   .client-banner-slide{min-width:100%;width:100%;flex:0 0 100%}
@@ -82,7 +82,7 @@ frame.addEventListener('load',()=>{
   .client-banner-dot.active{background:#fff;transform:scale(1.25)}`;
   d.head.appendChild(style);
   const reveal=()=>{if(d.documentElement.classList.contains('tenant-ready'))frame.classList.add('tenant-ready');else setTimeout(reveal,20)};reveal();
-  const menuLink=d.querySelector('.quick a[href="/menu-videos.html"]');
+  const menuLink=d.querySelector('#restaurantMenu');
   if(menuLink)menuLink.setAttribute('data-delivery-only','1');
   if(!hasDelivery){
     const quick=d.querySelector('#screen-home .quick');

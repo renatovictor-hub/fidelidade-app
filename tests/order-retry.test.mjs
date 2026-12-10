@@ -9,16 +9,17 @@ const api=read('api/cliente.js');
 const tracker=read('menu-order-tracker.js');
 const begin=api.indexOf('function orderRequestDigest');
 const end=api.indexOf('async function handleCustomersGet');
+const addressNormalization=api.slice(api.indexOf('function normalizeDeliveryAddress'),api.indexOf('function fullDeliveryAddress'));
 const beginOfPublic=api.indexOf('function publicOrder(');
 const endOfPublic=api.indexOf('\nasync function notifyOrderStatus',beginOfPublic);
 const clean=(value,max=220)=>String(value??'').trim().slice(0,max);
 const money=value=>Math.round((Number(value)||0)*100)/100;
 const runApi=new Function('requestDb','crypto','console','loadMenuCatalog','tenantFromRequest','secureOrderItems','generalModifierGroups','priceModifiers','claimVipRequestForOrder','applyVipBenefitToOrder','secureDeliveryQuote','cleanOrderText','cleanOrderMoney',
-  "const ORDER_STATUS={received:{label:'Pedido enviado'}};\n"+api.slice(beginOfPublic,endOfPublic)+'\n'+api.slice(begin,end)+'\nreturn handleOrderCreate;');
+  "const ORDER_STATUS={received:{label:'Pedido enviado'}};\n"+api.slice(beginOfPublic,endOfPublic)+'\n'+addressNormalization+'\n'+api.slice(begin,end)+'\nreturn handleOrderCreate;');
 const snap=value=>({val:()=>value,exists:()=>value!=null});
 
 function setupAPI(){
-  const database=new Map(), states={failPointer:false,loseReply:false};
+  const database=new Map([['users/user_1',{nome:'Teste',telefone:'5555550100'}]]), states={failPointer:false,loseReply:false};
   let nextId=0;
   function ref(path){
     return {key:path.split('/').at(-1),child:key=>ref(path+'/'+key),push:()=>ref(path+'/old'+(++nextId)),
@@ -112,7 +113,8 @@ function frontend({storage=new Map(),denyStorage=false,denyWhatsApp=false,noPopu
   const errors=[], delivered=[], posts=[];
   const elements={checkoutForm:{reportValidity:()=>true,querySelector:()=>({})},
     customerName:{value:'Teste'},customerPhone:{value:'5555550100'},
-    orderReceipt:{hidden:true,classList:{add(){}}},orderReceiptText:{},orderReceiptWhatsApp:{}};
+    orderReceipt:{hidden:true,classList:{add(){}}},orderReceiptText:{},orderReceiptWhatsApp:{},
+    upsellDrinkPhoto:{},upsellCocaMinus:{},upsellCocaPlus:{},upsellContinue:{}};
   const store={getItem:key=>{if(denyStorage)throw Error('disabled');return storage.get(key);},
     setItem:(key,value)=>{if(denyStorage)throw Error('disabled');storage.set(key,value);}};
   const navigation={search:''};
@@ -120,7 +122,7 @@ function frontend({storage=new Map(),denyStorage=false,denyWhatsApp=false,noPopu
   const popup={location:navigation,closed:false,close(){this.closed=true;}};
   const context={URLSearchParams,TextEncoder,crypto:webcrypto,location:navigation,localStorage:store,sessionStorage:store,
     document:{querySelector:()=>true,getElementById:id=>elements[id]},
-    submitOrder(){},open:()=>noPopup?null:popup,
+    submitOrder(){},checkoutIdentity:{uid:'user_1'},open:()=>noPopup?null:popup,
     selectedValue:key=>({fulfillment:'pickup',orderTime:'now',payment:'cash'})[key],
     cart:[{lineId:'fixture-line-8',unitPrice:50}],cartItems:()=>context.cart.map(line=>({line,p:{id:'test',name:'Coxinha'},qty:1})),
     deliveryFee:()=>0,deliveryLocation:null,deliveryQuote:null,MXN:new Intl.NumberFormat('es-MX',{style:'currency',currency:'MXN'}),
@@ -206,5 +208,21 @@ test('an updated delivery quote is returned without writing an order',async()=>{
 test('the checkout page includes the confirmation UI and versioned script',()=>{
   const html=read('menu-videos.html');
   for(const id of ['orderReceipt','orderReceiptText','orderReceiptWhatsApp'])assert.match(html,new RegExp('id="'+id+'"'));
-  assert.match(html,/menu-order-tracker\.js\?v=20261209-2/);
+  assert.match(html,/menu-order-tracker\.js\?v=20261209-v1\.2/);
+});
+
+test('a retry preserves the saved delivery address even when checkout switches to the saved view',async()=>{
+  const f=setupAPI();
+  const fields={street:'Calle Test',supermanzana:'321',manzana:'26',exterior:'59'};
+  const payload={...f.payload,fulfillment:'delivery',deliveryFee:30,deliveryDestination:{fields},saveDeliveryAddress:true};
+  const first=await f.submit(payload);
+  assert.equal(first.status,201);
+  assert.deepEqual(f.database.get('users/user_1/delivery_address').fields,fields);
+  const retry=await f.submit({...payload,saveDeliveryAddress:false});
+  assert.equal(retry.status,200);
+  assert.equal(retry.json.order.id,first.json.order.id);
+  assert.equal(f.orders().length,1);
+  f.database.set('users/user_1/delivery_address',{fields:{...fields,exterior:'60'},updatedAt:'2100-01-01T00:00:00.000Z'});
+  await f.submit(payload);
+  assert.equal(f.database.get('users/user_1/delivery_address').fields.exterior,'60');
 });

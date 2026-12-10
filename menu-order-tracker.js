@@ -11,7 +11,7 @@
   const originalSubmit=window.submitOrder;
   if(typeof originalSubmit!=='function')return;
   let sending=false;
-  let upsellCocaQty=0;
+  let upsellCocaQty=0, upsellDraftQty=0;
   let restaurantWhatsApp='';
   let restaurantConfig=null;
   let checkoutVipBenefits=[],selectedVipBenefit=null,selectedVipRequestId='';
@@ -79,7 +79,10 @@
       if(activeCategory!=='TODOS'&&!PRODUCTS.some(p=>p.category===activeCategory))activeCategory='TODOS';
       const coca=product('coca-600');
       upsellDrink=coca&&!coca.modifierGroups?.some(group=>group.min>0)?coca:null;
-      if(!upsellDrink)upsellCocaQty=0;
+      if(!upsellDrink){
+        upsellCocaQty=0;
+        if($('upsellWrap')?.classList.contains('open'))dismissUpsell();
+      }
       const previousCount=cart.length;
       cart=cart.filter(line=>{
         const item=product(line.productId);
@@ -107,7 +110,8 @@
       if(cart.length<previousCount)showToast('Quitamos artículos que ya no están disponibles.');
       if(typeof renderCatalog==='function')renderCatalog();
       if(typeof renderFeed==='function')renderFeed();
-      renderUpsell();
+      if(menuView==='explore'&&!$('feed').querySelector('.dish'))setView('catalog',false);
+      if($('upsellWrap')?.classList.contains('open'))renderUpsell();
       if($('cartWrap')?.classList.contains('open'))renderCart();
       if($('checkoutWrap')?.classList.contains('open'))updateCheckout();
     }catch(e){console.warn('Menu catalog sync',e)}
@@ -135,7 +139,7 @@
     return result;
   }
 
-  function getUid(){return String(new URLSearchParams(location.search).get('uid')||'').trim();}
+  function getUid(){return checkoutIdentity?.uid||String(new URLSearchParams(location.search).get('uid')||'').trim();}
   function labelPayment(value,change){return value==='cash'?(change?`Efectivo · Cambio para $${change}`:'Efectivo · Sin cambio'):'Transferencia';}
   function selectedRequired(p){return (Number(p?.choice?.required)||0)*Math.max(1,Number(detailState?.qty)||1);}
   function extraLimit(p){const qty=Math.max(1,Number(detailState?.qty)||1);return p?.choice?.required?qty*Number(p.choice.required):qty;}
@@ -167,36 +171,44 @@
   }
   injectResidentialFields();
 
-  function injectUpsell(){
-    if(document.getElementById('checkoutUpsell'))return;
-    const summary=document.getElementById('checkoutSummary');
-    if(!summary)return;
-    const box=document.createElement('div');
-    box.id='checkoutUpsell';
-    box.className='checkout-step';
-    box.innerHTML=`<h3>¿Algo más para tu pedido?</h3><div class="flavor-row"><div><b id="upsellDrinkName"></b><small id="upsellDrinkPrice"></small></div><div class="mini-qty"><button id="upsellCocaMinus" type="button" aria-label="Quitar Coca-Cola">−</button><b id="upsellCocaQty">0</b><button id="upsellCocaPlus" type="button" aria-label="Agregar Coca-Cola">+</button></div></div>`;
-    summary.insertAdjacentElement('beforebegin',box);
-    document.getElementById('upsellCocaMinus').onclick=()=>changeUpsellCoca(-1);
-    document.getElementById('upsellCocaPlus').onclick=()=>changeUpsellCoca(1);
-    renderUpsell();
-  }
   function changeUpsellCoca(delta){
     if(!upsellDrink)return;
-    upsellCocaQty=Math.max(0,Math.min(20,upsellCocaQty+delta));
+    upsellDraftQty=Math.max(0,Math.min(20,upsellDraftQty+delta));
     renderUpsell();
-    updateCheckout();
   }
   function renderUpsell(){
-    const box=$('checkoutUpsell');
-    if(!box)return;
-    box.classList.toggle('hidden',!upsellDrink);
     if(!upsellDrink)return;
+    const photo=$('upsellDrinkPhoto');
+    const isUaiSo=(qs.get('company')||'uai-so')==='uai-so';
+    const src=upsellDrink.thumb||upsellDrink.image||(isUaiSo?'/media/coca-cola-600-thumb.jpg':'');
+    if(src!==photo.getAttribute('src')){
+      photo.hidden=true;
+      $('upsellPhotoFallback').hidden=false;
+      if(src)photo.setAttribute('src',src);
+      else photo.removeAttribute('src');
+    }
     $('upsellDrinkName').textContent=upsellDrink.name;
     $('upsellDrinkPrice').textContent=MXN.format(upsellDrink.price)+' c/u';
-    $('upsellCocaQty').textContent=upsellCocaQty;
-    $('upsellCocaMinus').disabled=upsellCocaQty<=0;
+    $('upsellCocaQty').textContent=upsellDraftQty;
+    $('upsellCocaMinus').disabled=upsellDraftQty===0;
+    $('upsellCocaPlus').disabled=upsellDraftQty===20;
+    $('upsellContinue').textContent=upsellDraftQty?'Agregar al carrito':'No, gracias';
   }
-  injectUpsell();
+  $('upsellDrinkPhoto').onload=()=>{
+    $('upsellDrinkPhoto').hidden=false;
+    $('upsellPhotoFallback').hidden=true;
+  };
+  $('upsellDrinkPhoto').onerror=()=>{
+    $('upsellDrinkPhoto').hidden=true;
+    $('upsellPhotoFallback').hidden=false;
+  };
+  $('upsellCocaMinus').onclick=()=>changeUpsellCoca(-1);
+  $('upsellCocaPlus').onclick=()=>changeUpsellCoca(1);
+  window.dismissUpsell=function(){
+    $('upsellWrap').classList.remove('open');
+    openCart();
+    $('sendOrder').focus();
+  };
 
   function vipAutomaticBenefit(b){
     return b&&b.available&&['free_delivery','percent_discount','fixed_discount'].includes(String(b.type||''));
@@ -212,7 +224,7 @@
   }
   function injectVipCheckout(){
     if(document.getElementById('checkoutVipBenefits'))return;
-    const target=document.getElementById('checkoutUpsell')||document.getElementById('checkoutSummary');
+    const target=$('checkoutSummary');
     if(!target)return;
     const box=document.createElement('div');
     box.id='checkoutVipBenefits';box.className='checkout-step hidden';
@@ -259,20 +271,41 @@
   injectVipCheckout();
 
   const nativeOpenCheckout=window.openCheckout;
-  window.openCheckout=function(){
+  function proceedToCheckout(){
     selectedVipBenefit=null;selectedVipRequestId='';localStorage.removeItem('vip_benefit_request_id');
-    nativeOpenCheckout();
-    loadCheckoutVipBenefits();
+    return nativeOpenCheckout()?.then(()=>{if(checkoutIdentity)loadCheckoutVipBenefits();});
+  }
+  window.openCheckout=function(){
+    if(!generalSelection().valid){
+      promptForCartAddons();
+      return;
+    }
+    if(!upsellDrink)return proceedToCheckout();
+    upsellDraftQty=upsellCocaQty;
+    renderUpsell();
+    closeCart();
+    $('upsellWrap').classList.add('open');
+    $('upsellBack').focus();
+  };
+  $('upsellContinue').onclick=()=>{
+    if(!$('upsellWrap').classList.contains('open'))return;
+    upsellCocaQty=upsellDrink?upsellDraftQty:0;
+    if(!generalSelection().valid){
+      dismissUpsell();
+      promptForCartAddons();
+      return;
+    }
+    $('upsellWrap').classList.remove('open');
+    proceedToCheckout();
   };
 
   const nativeUpdateCheckout=window.updateCheckout;
   window.updateCheckout=function(){
     nativeUpdateCheckout();
-    renderGeneralModifiers($('checkoutGeneralModifiers'),true);
-    const delivery=selectedValue('fulfillment')==='delivery',base=cartItems().reduce((n,x)=>n+(Number(x.line.unitPrice)||0)*x.qty,0),subtotal=base+(upsellCocaQty*(upsellDrink?.price||0))+generalSelection(true).total,fee=deliveryFee(),preview=vipPreview(subtotal,delivery?fee:0),feeText=delivery?(deliveryQuote?MXN.format(preview.fee):'Por calcular'):'Sin costo';
+    const delivery=selectedValue('fulfillment')==='delivery',base=cartItems().reduce((n,x)=>n+(Number(x.line.unitPrice)||0)*x.qty,0),subtotal=base+(upsellCocaQty*(upsellDrink?.price||0))+generalSelection().total,fee=deliveryFee(),preview=vipPreview(subtotal,delivery?fee:0),feeText=delivery?(deliveryQuote?MXN.format(preview.fee):'Por calcular'):'Sin costo';
     if(selectedVipBenefit?.type==='free_delivery'&&!delivery){selectedVipBenefit=null;selectedVipRequestId='';localStorage.removeItem('vip_benefit_request_id');renderCheckoutVipBenefits()}
     const summary=document.getElementById('checkoutSummary');
-    if(summary)summary.innerHTML=`<div class="summary-line"><span>Subtotal</span><strong>${MXN.format(subtotal)}</strong></div>${upsellCocaQty?`<div class="summary-line"><span>${esc(upsellDrink?.name)} × ${upsellCocaQty}</span><strong>${MXN.format(upsellCocaQty*(upsellDrink?.price||0))}</strong></div>`:''}${selectedVipBenefit?`<div class="summary-line"><span>👑 ${selectedVipBenefit.title}</span><strong>${selectedVipBenefit.type==='free_delivery'?'Aplicado':('-'+MXN.format(preview.discount))}</strong></div>`:''}<div class="summary-line"><span>${delivery?'Envío':'Retiro'}</span><strong>${feeText}</strong></div><div class="summary-line final"><span>Total</span><strong>${MXN.format(preview.total)}</strong></div>`;
+    if(summary)summary.innerHTML=`<div class="summary-line"><span>Subtotal</span><strong>${MXN.format(subtotal)}</strong></div>${selectedVipBenefit?`<div class="summary-line"><span>👑 ${selectedVipBenefit.title}</span><strong>${selectedVipBenefit.type==='free_delivery'?'Aplicado':('-'+MXN.format(preview.discount))}</strong></div>`:''}<div class="summary-line"><span>${delivery?'Envío':'Retiro'}</span><strong>${feeText}</strong></div><div class="summary-line final"><span>Total</span><strong>${MXN.format(preview.total)}</strong></div>`;
   };
 
   function normalizeDetailState(){
@@ -447,9 +480,9 @@
     return blocks;
   }
 
-  function generalSelection(includeUpsell){
+  function generalSelection(){
     const looseItems=cartItems().filter(({p})=>!p.groups);
-    if(includeUpsell&&upsellDrink&&upsellCocaQty>0)looseItems.push({p:upsellDrink,qty:upsellCocaQty});
+    if(upsellDrink&&upsellCocaQty>0)looseItems.push({p:upsellDrink,qty:upsellCocaQty});
     const groups=looseItems.length?generalGroups.map(group=>{
       const count=looseItems.reduce((sum,{p,qty})=>
         sum+(!group.freeCategories?.length||group.freeCategories.includes(p.categoryKey)?qty:0),0);
@@ -477,9 +510,14 @@
     localStorage.setItem(generalStorage,JSON.stringify(generalCounts));
   }
 
-  function renderGeneralModifiers(target,checkout){
-    if(!target)return;
-    const {groups,options}=generalSelection(checkout);
+  function promptForCartAddons(){
+    showToast('Completa la selección de adicionales en tu carrito.');
+    $('cartGeneralModifiers').scrollIntoView({block:'nearest'});
+    $('cartGeneralModifiers').querySelector('button:not(:disabled)')?.focus({preventScroll:true});
+  }
+
+  function renderGeneralModifiers(target){
+    const {groups,options}=generalSelection();
     target.hidden=!groups.length;
     if(!groups.length){target.replaceChildren();return;}
     const current=Object.fromEntries(options.map(option=>[option.id,option.qty]));
@@ -498,7 +536,7 @@
         if(delta>0&&addonLimitReached(group,option,generalCounts))return;
         generalCounts[option.id]=Math.max(0,qty+delta);
         saveGeneralCounts();
-        if(checkout)updateCheckout();else renderCart();
+        renderCart();
         const next=target.querySelector(`[data-general-choice="${key}"]`);
         if(next?.disabled)next.parentElement.querySelector('button:not(:disabled)')?.focus();
         else next?.focus();
@@ -509,10 +547,17 @@
   const nativeRenderCart=window.renderCart;
   window.renderCart=function(){
     nativeRenderCart();
-    if(!cart.length){generalCounts={};saveGeneralCounts();}
-    renderGeneralModifiers($('cartGeneralModifiers'),false);
-    const {total,groups}=generalSelection(false);
-    if(groups.length)$('cartTotal').querySelector('strong').textContent=MXN.format(cartSubtotal()+total);
+    const totalLabel=$('cartTotal').querySelector('strong');
+    if(!totalLabel){
+      upsellCocaQty=0;
+      generalCounts={};
+      saveGeneralCounts();
+    }
+    const selection=$('cartUpsellSelection');
+    selection.hidden=!upsellCocaQty||!upsellDrink;
+    selection.textContent=selection.hidden?'':`${upsellCocaQty} × ${upsellDrink.name} · ${MXN.format(upsellCocaQty*upsellDrink.price)}`;
+    renderGeneralModifiers($('cartGeneralModifiers'));
+    if(totalLabel)totalLabel.textContent=MXN.format(cartSubtotal()+upsellCocaQty*(upsellDrink?.price||0)+generalSelection().total);
   };
 
   window.renderDetailOptions=function(){
@@ -685,20 +730,20 @@
     try{localStorage.removeItem('vip_benefit_request_id');}catch(_){}
     try{localStorage.setItem('restaurant_video_cart','[]');}catch(_){}
     try{localStorage.removeItem('uaiso_video_cart');}catch(_){}
-    try{renderUpsell();renderCartBadge();}catch(_){}
+    try{renderCartBadge();}catch(_){}
   }
 
   window.submitOrder=async function(){
-    if(sending)return;
+    if(sending||!checkoutIdentity)return;
     const form=document.getElementById('checkoutForm');
     document.getElementById('checkoutError')?.classList.remove('show');
     if(!form?.reportValidity())return;
     const name=document.getElementById('customerName')?.value.trim()||'',phone=document.getElementById('customerPhone')?.value.trim()||'',digits=phone.replace(/\D/g,'');
     if(digits.length<10){if(typeof checkoutError==='function')checkoutError('Revisa el número de teléfono.');return;}
-    const general=generalSelection(true);
+    const general=generalSelection();
     if(!general.valid){
-      checkoutError('Completa la selección de complementos generales.');
-      $('checkoutGeneralModifiers')?.scrollIntoView({block:'nearest'});
+      backToCart();
+      promptForCartAddons();
       return;
     }
     const fulfillment=selectedValue('fulfillment'),scheduled=selectedValue('orderTime')==='scheduled',payment=selectedValue('payment'),baseSubtotal=cartItems().reduce((n,x)=>n+(Number(x.line.unitPrice)||0)*x.qty,0),subtotal=baseSubtotal+(upsellCocaQty*(upsellDrink?.price||0))+general.total,fee=deliveryFee(),total=vipPreview(subtotal,fee).total,change=Math.max(0,Number(document.getElementById('cashChange')?.value)||0);
@@ -712,14 +757,14 @@
       const items=cartItems().map(x=>({productId:x.p.id,name:x.p.name,qty:x.qty,unitPrice:Number(x.line.unitPrice)||0,modifiers:(x.line.extras||[]).map(m=>({id:m.id,qty:Math.max(1,Number(m.qty)||x.qty)})),comboSelections:x.p.groups?(x.line.choices||[]).filter(choice=>!choice.fixed).map(({groupId,productId,qty})=>({groupId,productId,qty})):undefined,note:x.line.note,details:whatsappDetails(x.line),line:x.line}));
       if(upsellDrink&&upsellCocaQty>0)items.push({productId:upsellDrink.id,name:upsellDrink.name,qty:upsellCocaQty,unitPrice:upsellDrink.price,details:'',line:null});
       if(!items.length)throw new Error('Agrega un artículo antes de confirmar el pedido.');
-      const address=document.getElementById('deliveryAddress')?.value.trim()||'',baseReferences=document.getElementById('deliveryReference')?.value.trim()||'',scheduledAt=scheduled?(document.getElementById('scheduledAt')?.value||''):'';
+      const address=fulfillment==='delivery'?deliveryQuote.address:'',baseReferences=document.getElementById('deliveryReference')?.value.trim()||'',scheduledAt=scheduled?(document.getElementById('scheduledAt')?.value||''):'';
       const isResidential=!!document.getElementById('residentialDelivery')?.checked,needsQr=isResidential&&!!document.getElementById('residentialQr')?.checked,residentialInstructions=isResidential?(document.getElementById('residentialInstructions')?.value.trim()||''):'';
       const accessParts=[];
       if(isResidential)accessParts.push('Residencial/condominio');
       if(needsQr)accessParts.push('Requiere QR para entrar');
       if(residentialInstructions)accessParts.push(`Acceso: ${residentialInstructions}`);
       const references=[baseReferences,...accessParts].filter(Boolean).join(' · ');
-      const payload={action:'order_create',uid:getUid(),name,phone,items:items.map(({line,...rest})=>rest),generalModifiers:general.options.map(({id,qty})=>({id,qty})),fulfillment,scheduledAt,subtotal,deliveryFee:fee,total,address,references,payment:labelPayment(payment,change),benefit_request_id:selectedVipRequestId||'',deliveryDestination:fulfillment==='delivery'?{...(deliveryLocation||{}),address,placeId:deliveryPlaceId}:null,insidePlaza:!!document.getElementById('insidePlaza')?.checked,residential:isResidential,deliveryAt:scheduledAt,route:deliveryQuote?{distanceKm:deliveryQuote.distanceKm,durationMinutes:deliveryQuote.durationMinutes}:null};
+      const payload={action:'order_create',uid:checkoutIdentity.uid,name,phone,items:items.map(({line,...rest})=>rest),generalModifiers:general.options.map(({id,qty})=>({id,qty})),fulfillment,scheduledAt,subtotal,deliveryFee:fee,total,address,references,payment:labelPayment(payment,change),benefit_request_id:selectedVipRequestId||'',deliveryDestination:fulfillment==='delivery'?{fields:deliveryAddressFields(),confirmedAddress:address}:null,saveDeliveryAddress:fulfillment==='delivery'&&!$('deliveryAddressEditor').hidden,deliveryDetails:{references:baseReferences,needsQr,access:residentialInstructions},insidePlaza:!!document.getElementById('insidePlaza')?.checked,residential:isResidential,deliveryAt:scheduledAt,route:deliveryQuote?{distanceKm:deliveryQuote.distanceKm,durationMinutes:deliveryQuote.durationMinutes}:null};
       payload.requestId=await getAttempt(items,upsellCocaQty);
       const r=await fetch('/api/cliente',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}),data=await r.json().catch(()=>({}));
       if(!r.ok){
@@ -728,13 +773,12 @@
       }
       if(!data.success||!data.order?.id||!data.order?.code)throw new Error('No pudimos verificar el pedido. Reintenta sin cambiar el carrito.');
       confirmedOrder=data.order;
-      const order=confirmedOrder,serverItems=Array.isArray(order.items)?order.items:items,lines=serverItems.map(i=>`• ${i.qty}x ${i.name} — ${MXN.format((Number(i.unitPrice)||0)*(Number(i.qty)||1))}${i.details?`\n${i.details}`:''}`),serverSubtotal=Number(order.subtotal||0),serverFee=Number(order.deliveryFee||0),serverDiscount=Number(order.discount||0),serverTotal=Number(order.total||0),mapLink=deliveryLocation?`https://www.google.com/maps?q=${deliveryLocation.latitude},${deliveryLocation.longitude}`:`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`,routeDetails=order.route?`\nRuta: ${order.route.distanceKm} km${quoteExtrasText(order.route)} · Total envío ${MXN.format(serverFee)}`:'',residentialText=isResidential?`\nResidencial: Sí${needsQr?' · Requiere QR':''}${residentialInstructions?`\nInstrucciones de acceso: ${residentialInstructions}`:''}`:'',deliveryText=fulfillment==='delivery'?`ENVÍO\nDirección: ${address}\nGoogle Maps: ${mapLink}${routeDetails}${residentialText}\nReferencias: ${baseReferences||'Sin referencias'}`:'RECOGER EN '+(restaurantConfig?.short_name||restaurantConfig?.name||'EL RESTAURANTE'),when=scheduled?formatScheduled(scheduledAt):'Lo antes posible';
+      const order=confirmedOrder,serverItems=Array.isArray(order.items)?order.items:items,lines=serverItems.map(i=>`• ${i.qty}x ${i.name} — ${MXN.format((Number(i.unitPrice)||0)*(Number(i.qty)||1))}${i.details?`\n${i.details}`:''}`),serverSubtotal=Number(order.subtotal||0),serverFee=Number(order.deliveryFee||0),serverDiscount=Number(order.discount||0),serverTotal=Number(order.total||0),mapLink=`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(order.route?.lookupAddress||order.address||address)}`,routeDetails=order.route?`\nRuta: ${order.route.distanceKm} km${quoteExtrasText(order.route)} · Total envío ${MXN.format(serverFee)}`:'',residentialText=isResidential?`\nResidencial: Sí${needsQr?' · Requiere QR':''}${residentialInstructions?`\nInstrucciones de acceso: ${residentialInstructions}`:''}`:'',deliveryText=fulfillment==='delivery'?`ENVÍO\nDirección: ${order.address||address}\nGoogle Maps: ${mapLink}${routeDetails}${residentialText}\nReferencias: ${baseReferences||'Sin referencias'}`:'RECOGER EN '+(restaurantConfig?.short_name||restaurantConfig?.name||'EL RESTAURANTE'),when=scheduled?formatScheduled(scheduledAt):'Lo antes posible';
       if(order.generalModifiers?.details)lines.push(`• Adicionales — ${MXN.format(order.generalModifiers.total)}\n${order.generalModifiers.details}`);
-      const text=`Hola! Pedido ${order.code||''}\n\n${lines.join('\n\n')}\n\nSubtotal: ${MXN.format(serverSubtotal)}\n${serverDiscount?`Descuento VIP: -${MXN.format(serverDiscount)}\n`:''}${fulfillment==='delivery'?`Envío: ${MXN.format(serverFee)}\n`:''}TOTAL: ${MXN.format(serverTotal)}\n\n${deliveryText}\nHorario: ${when}\nPago: ${labelPayment(payment,change)}\n\nCliente: ${name}\nTeléfono: ${phone}`;
+      const text=`Hola! Pedido ${order.code||''}\n\n${lines.join('\n\n')}\n\nSubtotal: ${MXN.format(serverSubtotal)}\n${serverDiscount?`Descuento VIP: -${MXN.format(serverDiscount)}\n`:''}${fulfillment==='delivery'?`Envío: ${MXN.format(serverFee)}\n`:''}TOTAL: ${MXN.format(serverTotal)}\n\n${deliveryText}\nHorario: ${when}\nPago: ${labelPayment(payment,change)}\n\nCliente: ${order.name||name}\nTeléfono: ${order.phone||phone}`;
       const whatsappUrl='https://api.whatsapp.com/send?phone='+restaurantWhatsApp+'&text='+encodeURIComponent(text);
       showReceipt(order,whatsappUrl);
       clearConfirmedCart();
-      try{localStorage.setItem('restaurant_checkout_profile',JSON.stringify({name,phone}));}catch(_){}
       if(typeof showToast==='function')showToast(`Pedido ${order.code} creado`);
       try{
         if(waWindow&&!waWindow.closed)waWindow.location.href=whatsappUrl;

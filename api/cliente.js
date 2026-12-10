@@ -1,7 +1,7 @@
 import { getFirebaseAdmin } from "../lib/server/firebase.js";
 import crypto from "crypto";
 import { requireAdmin, isValidSession as isAdminSession } from "../lib/server/admin-auth.js";
-import { requireClient, setClientSession } from "../lib/server/client-auth.js";
+import { readClientSession, requireClient, setClientSession } from "../lib/server/client-auth.js";
 import { enviarNotificacao } from "../lib/server/onesignal.js";
 import { getRestaurantConfig } from "../lib/server/restaurant-config.js";
 import { getPublicCompanyConfig } from "../lib/server/tenant-config.js";
@@ -455,18 +455,79 @@ async function addressFromDeliveryLocation({latitude, longitude}, apiKey) {
     }
 }
 
+function normalizeDeliveryAddress(raw) {
+    if (!raw || !["street", "supermanzana", "manzana", "exterior"].every(key=>typeof raw[key] === "string")) return null;
+    const street = cleanOrderText(raw.street, 150);
+    const supermanzana = cleanOrderText(raw?.supermanzana, 20);
+    const manzana = cleanOrderText(raw?.manzana, 20);
+    const exterior = cleanOrderText(raw?.exterior, 20);
+    if (street.length < 3 || !supermanzana || !manzana || !exterior) return null;
+    return {street, supermanzana, manzana, exterior};
+}
+
+function fullDeliveryAddress({street, supermanzana, manzana, exterior}) {
+    const [line, ...locality] = street.split(",");
+    return [line, `SM ${supermanzana}`, `Mz ${manzana}`, `Lote / Núm. ${exterior}`, ...locality.map(part=>part.trim())].filter(Boolean).join(", ");
+}
+
+function deliveryRouteAddress(fields, fullAddress) {
+    const [line, ...locality] = fields.street.split(",").map(part=>part.trim()).filter(Boolean);
+    const numbered = /^(.*\S)\s+#?(\d+[a-z]?)$/i.exec(line || "");
+    const roadType = /^(?:calle|avenida|av\.?|c\.?|cerrada|privada|andador|retorno|boulevard|blvd\.?)$/i;
+    if (!/^\d+[a-z]?$/i.test(fields.manzana) || (numbered && roadType.test(numbered[1]))) {
+        return {address:fullAddress, requiresReview:false};
+    }
+    if (numbered && numbered[2].toLowerCase() !== fields.manzana.toLowerCase()) {
+        return {address:fullAddress, requiresReview:true};
+    }
+    const street = numbered ? `${numbered[1]} ${fields.manzana}` : `${line} ${fields.manzana}`;
+    return {address:[street, ...(locality.length ? locality : [`SM ${fields.supermanzana}`])].join(", "), requiresReview:false};
+}
+
+async function handleCheckoutProfile(req, res) {
+    const session = readClientSession(req);
+    if (!/^user_\d+$/.test(session?.uid || "") || session.tenant !== tenantFromRequest(req)) {
+        return res.status(401).json({error:"Inicia sesión para continuar con tu pedido."});
+    }
+    const snapshot = await requestDb(req).ref(`users/${session.uid}`).once("value");
+    if (!snapshot.exists()) return res.status(401).json({error:"Inicia sesión para continuar con tu pedido."});
+    const profile = snapshot.val();
+    const stored = profile.delivery_address;
+    const fields = normalizeDeliveryAddress(stored?.fields);
+    const destination = fields ? {
+        fields,
+        insidePlaza:stored.insidePlaza === true, residential:stored.residential === true,
+        needsQr:stored.needsQr === true,
+        references:cleanOrderText(stored.references, 140),
+        access:cleanOrderText(stored.access, 220)
+    } : null;
+    return res.status(200).json({uid:session.uid, name:cleanOrderText(profile.nome || profile.nombre, 80),
+        phone:cleanOrderText(profile.telefone || profile.phone, 30), destination});
+}
+
 async function secureDeliveryQuote(body, db, company){
     const { settings } = await loadDeliverySettings(db, company);
     if (!normalizeDeliverySettings(settings)) {
         throw Object.assign(new Error("Este restaurante todavía no configuró sus tarifas de envío."), { status: 503 });
     }
-    const raw = body.deliveryDestination || {};
-    const destination = destinationWaypoint(raw, settings.addressSuffix);
+    const submitted = body.deliveryDestination || {};
+    const fields = normalizeDeliveryAddress(submitted.fields);
+    if (submitted.fields != null && !fields) {
+        throw Object.assign(new Error("Completa la calle, la supermanzana, la manzana y el lote o número exterior."), {status:400});
+    }
+    const raw = fields ? {address:fullDeliveryAddress(fields)} : submitted;
+    const lookup = fields ? deliveryRouteAddress(fields, raw.address) : null;
+    if (lookup?.requiresReview && submitted.confirmedAddress !== raw.address) {
+        throw Object.assign(new Error("El número de la calle y la manzana son distintos. Revisa esta dirección antes de calcular."), {
+            status:409, addressReview:raw.address
+        });
+    }
+    const destination = destinationWaypoint(lookup ? {address:lookup.address} : raw, settings.addressSuffix);
     if (!destination) throw Object.assign(new Error("Indica una ubicación o dirección válida."), { status: 400 });
     const apiKey = String(process.env.GOOGLE_ROUTES_API_KEY || "").trim();
     if (!apiKey) throw Object.assign(new Error("El cálculo automático de envío no está disponible en este momento."), { status: 503 });
     const hasZoneSurcharges = settings.zones.some(zone => zone.fee > 0);
-    let address = cleanOrderText(raw.address, 220);
+    let address = cleanOrderText(raw.address, 240);
     if (address.length < 8 && destination.location) {
         address = await addressFromDeliveryLocation(destination.location.latLng, apiKey);
         if (address.length < 8 && hasZoneSurcharges) {
@@ -494,7 +555,7 @@ async function secureDeliveryQuote(body, db, company){
     });
     if (!price) throw Object.assign(new Error("La dirección está fuera de la zona de entrega."), { status: 422 });
     const durationSeconds = Math.max(0, Number.parseInt(String(route.duration || "0s"),10) || 0);
-    return { distanceKm: distanceMeters / 1000, durationMinutes: Math.max(1,Math.ceil(durationSeconds/60)), address, ...price };
+    return { distanceKm: distanceMeters / 1000, durationMinutes: Math.max(1,Math.ceil(durationSeconds/60)), address, ...(lookup ? {lookupAddress:destination.address} : {}), ...price };
 }
 
 async function loadMenuSettings(db){
@@ -684,6 +745,17 @@ async function finishCreatedOrder(db, res, ref, order, created) {
             console.warn("Order saved; latest order pointer could not be updated.", error?.code || "");
         }
     }
+    if (order.uid && order.profileDeliveryAddress) {
+        try {
+            const address = order.profileDeliveryAddress;
+            await db.ref(`users/${order.uid}/delivery_address`).transaction(current => {
+                if (current?.updatedAt && current.updatedAt >= address.updatedAt) return undefined;
+                return address;
+            }, undefined, false);
+        } catch (error) {
+            console.warn("Order saved; delivery address could not be updated.", error?.code || "");
+        }
+    }
     return res.status(created ? 201 : 200).json({ success:true, order:publicOrder(ref.key, order) });
 }
 
@@ -698,7 +770,9 @@ async function handleOrderCreate(req, res, company) {
     }
     const orders=db.ref("pedidos");
     const orderRef=requestId ? orders.child("req_"+orderRequestDigest(requestId.toLowerCase())) : orders.push();
-    const {action,company:bodyCompany,requestId:providedKey,...requestData}=body;
+    // Saving the profile address can change whether the next checkout shows the address editor.
+    // That display preference does not change the order being retried.
+    const {action,company:bodyCompany,requestId:providedKey,saveDeliveryAddress,...requestData}=body;
     const requestHash=requestId ? orderRequestDigest(stableOrderJSON(requestData)) : "";
     const conflict=()=>res.status(409).json({error:"Este intento ya corresponde a otro pedido. Si ya lo enviaste, comunícate con el restaurante antes de crear otro."});
     if (requestId) {
@@ -726,6 +800,15 @@ async function handleOrderCreate(req, res, company) {
         const snap = await db.ref(`users/${uid}`).once("value");
         if (snap.exists()) profile = snap.val() || {};
     }
+    if (!uid || !Object.keys(profile).length) return res.status(401).json({error:"Inicia sesión para continuar con tu pedido."});
+    const savedName = cleanOrderText(profile.nome || profile.nombre, 80);
+    const savedPhone = cleanOrderText(profile.telefone || profile.phone, 30);
+    const name = savedName || cleanOrderText(body.name, 80);
+    const hasSavedPhone = savedPhone.replace(/\D/g, "").length >= 10;
+    const phone = hasSavedPhone ? savedPhone : cleanOrderText(body.phone, 30);
+    if (!name || phone.replace(/\D/g, "").length < 10) {
+        return res.status(400).json({error:"Completa tu nombre y un teléfono válido."});
+    }
     const status = "received";
     const subtotal = Math.round(items.reduce((sum,item)=>sum+(item.unitPrice*item.qty),general.modifierTotal)*100)/100;
     const fulfillment = body.fulfillment === "pickup" ? "pickup" : "delivery";
@@ -742,11 +825,22 @@ async function handleOrderCreate(req, res, company) {
     const vipRequest = requestedVipId ? await claimVipRequestForOrder(db, requestedVipId, uid, orderRef.key) : null;
     if (requestedVipId && !vipRequest) return res.status(409).json({ error:"El beneficio VIP ya no está disponible para este pedido. Vuelve a solicitarlo." });
     const vipPricing = vipRequest ? applyVipBenefitToOrder(vipRequest, subtotal, originalDeliveryFee) : { discount:0, deliveryFee:originalDeliveryFee, total:Math.max(0,Math.round((subtotal+originalDeliveryFee)*100)/100) };
+    const fields = secureRoute && normalizeDeliveryAddress(body.deliveryDestination?.fields);
+    let profileDeliveryAddress;
+    if (fields && (saveDeliveryAddress === true || !normalizeDeliveryAddress(profile.delivery_address?.fields))) {
+        const details = body.deliveryDetails || {};
+        profileDeliveryAddress = {fields,
+            insidePlaza:body.insidePlaza === true, residential:body.residential === true,
+            needsQr:body.residential === true && details.needsQr === true,
+            references:cleanOrderText(details.references, 140),
+            access:body.residential === true ? cleanOrderText(details.access, 220) : "",
+            updatedAt:now};
+    }
     const order = {
         code,
         uid,
-        name: cleanOrderText(body.name || profile.nome || profile.nombre, 80),
-        phone: cleanOrderText(body.phone || profile.telefone, 30),
+        name,
+        phone,
         status,
         createdAt: now,
         updatedAt: now,
@@ -763,12 +857,13 @@ async function handleOrderCreate(req, res, company) {
             value: Number(vipRequest.benefit_value || 0),
             code: vipRequest.code || ""
         } : null,
-        address: secureRoute?.address || cleanOrderText(body.address, 260),
-        references: cleanOrderText(body.references, 180),
+        address: fulfillment === "delivery" ? (secureRoute?.address || cleanOrderText(body.address, 260)) : "",
+        references: fulfillment === "delivery" ? cleanOrderText(body.references, 180) : "",
         payment: cleanOrderText(body.payment, 80),
         route: secureRoute ? {
             distanceKm: secureRoute.distanceKm,
             durationMinutes: secureRoute.durationMinutes,
+            ...(secureRoute.lookupAddress ? {lookupAddress:secureRoute.lookupAddress} : {}),
             breakdown: secureRoute.breakdown
         } : null,
         items,
@@ -776,6 +871,7 @@ async function handleOrderCreate(req, res, company) {
             selections:general.validated, details:general.modifierDetails.join(", "), total:cleanOrderMoney(general.modifierTotal)
         } : null,
         ...(requestId ? {requestHash} : {}),
+        ...(profileDeliveryAddress ? {profileDeliveryAddress} : {}),
         history: { received: { at: now, label: ORDER_STATUS.received.label } }
     };
 
@@ -1023,7 +1119,10 @@ async function handleDeliveryQuote(req, res, company) {
         return res.status(200).json(quote);
     } catch (error) {
         if (!error.status) console.error("Delivery quote error:", error?.message || error);
-        return res.status(error.status || 500).json({ error: error.status ? error.message : "No pudimos calcular el envío en este momento." });
+        return res.status(error.status || 500).json({
+            error:error.status ? error.message : "No pudimos calcular el envío en este momento.",
+            ...(error.addressReview ? {addressReview:error.addressReview} : {})
+        });
     }
 }
 
@@ -1097,6 +1196,8 @@ export default async function handler(req, res) {
             return res.status(200).json({success:true,uid,nome:user.nome||user.nombre||"",telefone:user.telefone||"",nascimento:savedBirth});
         }catch(error){return res.status(500).json({error:"No se pudo restaurar la sesión",details:error.message})}
     }
+
+    if (req.method === "GET" && req.query?.action === "checkout_profile") return handleCheckoutProfile(req, res);
 
     const deliveryAction = req.method === "GET" ? req.query?.action : req.method === "POST" ? req.body?.action : "";
     if (["delivery_settings", "delivery_address", "delivery_quote", "place_autocomplete", "order_create"].includes(deliveryAction)) {
